@@ -35,8 +35,8 @@ class OverlayService : Service() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
         panelLp = WindowManager.LayoutParams(
-            (resources.displayMetrics.widthPixels * 0.9f).toInt(),
-            (resources.displayMetrics.heightPixels * 0.62f).toInt(),
+            (resources.displayMetrics.widthPixels * 0.8f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.55f).toInt(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -187,12 +187,8 @@ class OverlayService : Service() {
         slider("min bar px", Config.minBarPx.toFloat(), 8f, 120f) { Config.minBarPx = it.toInt() }
 
         content.addView(Button(this).apply {
-            text = "set attack = 86%/82%"
-            setOnClickListener {
-                val dm = resources.displayMetrics
-                Config.attackBtnX = dm.widthPixels * 0.86f
-                Config.attackBtnY = dm.heightPixels * 0.82f
-            }
+            text = "ЗАДАТЬ КНОПКУ АТАКИ (тап)"
+            setOnClickListener { startCalibrate() }
         })
 
         val scroll = ScrollView(this).apply { addView(content) }
@@ -216,8 +212,8 @@ class OverlayService : Service() {
                     rW = panelLp.width; rH = panelLp.height
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    panelLp.width = (rW + (e.rawX - rDownX)).toInt().coerceAtLeast((200 * dp).toInt())
-                    panelLp.height = (rH + (e.rawY - rDownY)).toInt().coerceAtLeast((200 * dp).toInt())
+                    panelLp.width = (rW + (e.rawX - rDownX)).toInt().coerceAtLeast((120 * dp).toInt())
+                    panelLp.height = (rH + (e.rawY - rDownY)).toInt().coerceAtLeast((120 * dp).toInt())
                     runCatching { wm.updateViewLayout(outer, panelLp) }
                 }
             }
@@ -225,6 +221,57 @@ class OverlayService : Service() {
         }
 
         return outer
+    }
+
+    // Full-screen one-tap calibration: hide panel, catch a single tap, store it as attack-button centre.
+    private fun startCalibrate() {
+        if (panelView != null) {
+            runCatching { wm.removeViewImmediate(panelView!!) }
+            panelView = null
+        }
+
+        val hint = TextView(this).apply {
+            text = "\u0422\u0430\u043f\u043d\u0438 \u043f\u043e \u043a\u043d\u043e\u043f\u043a\u0435 \u0430\u0442\u0430\u043a\u0438 (\u043f\u0440\u0430\u0432\u044b\u0439 \u043d\u0438\u0437)"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xAA000000.toInt())
+            setPadding(40, 24, 40, 24)
+            textSize = 16f
+        }
+        val hintLp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = (120 * dp).toInt()
+        }
+
+        val catcher = View(this)
+        catcher.setBackgroundColor(0x22000000)
+        val cLp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+
+        catcher.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_UP) {
+                Config.attackBtnX = e.rawX
+                Config.attackBtnY = e.rawY
+                runCatching { wm.removeViewImmediate(catcher) }
+                runCatching { wm.removeViewImmediate(hint) }
+                panelView = buildPanel()
+                runCatching { wm.addView(panelView, panelLp) }
+            }
+            true
+        }
+
+        wm.addView(hint, hintLp)
+        wm.addView(catcher, cLp)
     }
 
     override fun onDestroy() {
