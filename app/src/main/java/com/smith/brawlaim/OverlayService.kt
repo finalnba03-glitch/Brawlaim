@@ -15,6 +15,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -33,6 +34,7 @@ class OverlayService : Service() {
     private lateinit var padLp: WindowManager.LayoutParams
     private var dotView: View? = null
     private lateinit var dotLp: WindowManager.LayoutParams
+    private var previewView: ImageView? = null
     private val ui = Handler(Looper.getMainLooper())
     private val dotTick = object : Runnable {
         override fun run() {
@@ -47,6 +49,12 @@ class OverlayService : Service() {
             }
             runCatching { wm.updateViewLayout(dv, dotLp) }
             ui.postDelayed(this, 50)
+        }
+    }
+    private val previewTick = object : Runnable {
+        override fun run() {
+            previewView?.let { iv -> Config.previewBmp?.let { iv.setImageBitmap(it) } }
+            ui.postDelayed(this, 100)
         }
     }
 
@@ -259,6 +267,10 @@ class OverlayService : Service() {
             textOn = "DOT ON"; textOff = "DOT OFF"; isChecked = Config.debugDot
             setOnCheckedChangeListener { _, v -> setDebugDot(v) }
         })
+        content.addView(ToggleButton(this).apply {
+            textOn = "PREVIEW ON"; textOff = "PREVIEW OFF"; isChecked = Config.previewOn
+            setOnCheckedChangeListener { _, v -> setPreview(v) }
+        })
         addLabel("ATK = курок: тащи куда удобно, НЕ поверх кнопки атаки. Тап по ATK — выстрел в цель.")
 
         fun slider(label: String, init: Float, min: Float, max: Float, set: (Float) -> Unit) {
@@ -383,6 +395,35 @@ class OverlayService : Service() {
         }
     }
 
+    // Live downscaled preview of the capture (tuning aid, non-touchable).
+    private fun setPreview(on: Boolean) {
+        Config.previewOn = on
+        if (on) {
+            if (previewView != null) return
+            val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            val dm = resources.displayMetrics
+            val lp = WindowManager.LayoutParams(
+                (dm.widthPixels * 0.45f).toInt(),
+                (dm.heightPixels * 0.45f).toInt(),
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = (dm.widthPixels * 0.02f).toInt()
+                y = (dm.heightPixels * 0.04f).toInt()
+            }
+            previewView = iv
+            wm.addView(iv, lp)
+            ui.post(previewTick)
+        } else {
+            ui.removeCallbacks(previewTick)
+            previewView?.let { runCatching { wm.removeViewImmediate(it) } }
+            previewView = null
+            Config.previewBmp = null
+        }
+    }
+
     // One-tap calibration of the REAL attack button (must stay uncovered for injection).
     private fun startCalibrate() {
         if (panelView != null) {
@@ -441,6 +482,9 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         ui.removeCallbacks(dotTick)
+        ui.removeCallbacks(previewTick)
+        previewView?.let { runCatching { wm.removeViewImmediate(it) } }
+        previewView = null
         dotView?.let { runCatching { wm.removeViewImmediate(it) } }
         dotView = null
         runCatching { wm.removeViewImmediate(bubbleView) }

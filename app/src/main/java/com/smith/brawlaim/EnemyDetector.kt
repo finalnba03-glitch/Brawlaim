@@ -112,16 +112,15 @@ class EnemyDetector {
         return Target(barX + vx * flight, bodyY + vy * flight, vx, vy)
     }
 
-    // true if the red strip is thin: the band ~2 rows above and below is NOT red.
+    // true if the red strip is thin: measure vertical thickness at its centre column.
     private fun isThinBar(px: IntArray, w: Int, h: Int, x0: Int, x1: Int, y: Int): Boolean {
-        val xs = intArrayOf(x0 + (x1 - x0) / 4, x0 + (x1 - x0) / 2, x0 + (x1 - x0) * 3 / 4)
-        fun rowMostlyRed(yy: Int): Boolean {
-            if (yy < 0 || yy >= h) return false
-            var c = 0
-            for (xx in xs) if (isRed(px[yy * w + xx])) c++
-            return c >= 2
-        }
-        return !rowMostlyRed(y - 2) && !rowMostlyRed(y + 2)
+        val cx = (x0 + x1) / 2
+        var up = y
+        var down = y
+        while (up - 1 >= 0 && isRed(px[(up - 1) * w + cx])) up--
+        while (down + 1 < h && isRed(px[(down + 1) * w + cx])) down++
+        val thickness = down - up + 1
+        return thickness in 1..7
     }
 
     private fun isRed(c: Int): Boolean {

@@ -71,6 +71,11 @@ class CaptureService : Service() {
             try {
                 if (!Config.enabled) return@setOnImageAvailableListener
                 val frame = toBitmap(img)
+                if (Config.previewOn) {
+                    val pw = (frame.width / 4).coerceAtLeast(1)
+                    val ph = (frame.height / 4).coerceAtLeast(1)
+                    Config.previewBmp = Bitmap.createScaledBitmap(frame, pw, ph, false)
+                }
                 val t = detector.detect(frame, System.currentTimeMillis())
                 frame.recycle()
                 if (t == null) {

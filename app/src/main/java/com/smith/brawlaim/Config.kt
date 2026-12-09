@@ -29,7 +29,7 @@ object Config {
     @Volatile var redBMax = 110
 
     // Health-bar size window measured on the 1/4 downscale (pixels).
-    @Volatile var minBarPx = 24
+    @Volatile var minBarPx = 10
     @Volatile var maxBarPx = 400
 
     // Last detected target (SCREEN pixels), set by CaptureService, read by the fire pad.
@@ -39,4 +39,8 @@ object Config {
 
     // Show a red dot at the currently detected target (tuning aid).
     @Volatile var debugDot = false
+
+    // Live preview of what the capture sees (tuning aid).
+    @Volatile var previewOn = false
+    @Volatile var previewBmp: android.graphics.Bitmap? = null
 }
