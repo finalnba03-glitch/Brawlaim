@@ -36,4 +36,7 @@ object Config {
     @Volatile var lastTx = 0f
     @Volatile var lastTy = 0f
     @Volatile var lastFound = false
+
+    // Show a red dot at the currently detected target (tuning aid).
+    @Volatile var debugDot = false
 }

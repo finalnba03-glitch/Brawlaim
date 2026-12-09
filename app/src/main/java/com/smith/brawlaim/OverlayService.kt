@@ -5,7 +5,9 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
@@ -29,6 +31,24 @@ class OverlayService : Service() {
     private lateinit var panelLp: WindowManager.LayoutParams
     private var padView: View? = null
     private lateinit var padLp: WindowManager.LayoutParams
+    private var dotView: View? = null
+    private lateinit var dotLp: WindowManager.LayoutParams
+    private val ui = Handler(Looper.getMainLooper())
+    private val dotTick = object : Runnable {
+        override fun run() {
+            val dv = dotView ?: return
+            val sz = dotLp.width
+            if (Config.lastFound) {
+                dotLp.x = (Config.lastTx - sz / 2f).toInt()
+                dotLp.y = (Config.lastTy - sz / 2f).toInt()
+            } else {
+                dotLp.x = -500
+                dotLp.y = -500
+            }
+            runCatching { wm.updateViewLayout(dv, dotLp) }
+            ui.postDelayed(this, 50)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -235,6 +255,10 @@ class OverlayService : Service() {
             text = "ЗАДАТЬ КНОПКУ АТАКИ (тап)"
             setOnClickListener { startCalibrate() }
         })
+        content.addView(ToggleButton(this).apply {
+            textOn = "DOT ON"; textOff = "DOT OFF"; isChecked = Config.debugDot
+            setOnCheckedChangeListener { _, v -> setDebugDot(v) }
+        })
         addLabel("ATK = курок: тащи куда удобно, НЕ поверх кнопки атаки. Тап по ATK — выстрел в цель.")
 
         fun slider(label: String, init: Float, min: Float, max: Float, set: (Float) -> Unit) {
@@ -327,6 +351,38 @@ class OverlayService : Service() {
         }
     }
 
+    // Red dot marking the detected target (tuning aid, non-touchable).
+    private fun setDebugDot(on: Boolean) {
+        Config.debugDot = on
+        if (on) {
+            if (dotView != null) return
+            val sz = (26 * dp).toInt()
+            val v = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xFFFF2222.toInt())
+                    setStroke((2 * dp).toInt(), Color.WHITE)
+                }
+            }
+            dotLp = WindowManager.LayoutParams(
+                sz, sz,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = -500; y = -500
+            }
+            dotView = v
+            wm.addView(v, dotLp)
+            ui.post(dotTick)
+        } else {
+            ui.removeCallbacks(dotTick)
+            dotView?.let { runCatching { wm.removeViewImmediate(it) } }
+            dotView = null
+        }
+    }
+
     // One-tap calibration of the REAL attack button (must stay uncovered for injection).
     private fun startCalibrate() {
         if (panelView != null) {
@@ -384,6 +440,9 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        ui.removeCallbacks(dotTick)
+        dotView?.let { runCatching { wm.removeViewImmediate(it) } }
+        dotView = null
         runCatching { wm.removeViewImmediate(bubbleView) }
         padView?.let { runCatching { wm.removeViewImmediate(it) } }
         panelView?.let { runCatching { wm.removeViewImmediate(it) } }

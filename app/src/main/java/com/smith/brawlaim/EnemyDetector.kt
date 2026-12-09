@@ -3,7 +3,8 @@ package com.smith.brawlaim
 import android.graphics.Bitmap
 import kotlin.math.hypot
 
-// Finds enemy health bars (red horizontal runs) and predicts the lead point.
+// Finds enemy HP bars (thin red horizontal strips) and predicts the lead point.
+// The thinness test rejects large red scenery (walls, barrels) that share the HP-bar colour.
 class EnemyDetector {
 
     data class Target(val x: Float, val y: Float, val vx: Float, val vy: Float)
@@ -50,14 +51,19 @@ class EnemyDetector {
                     run++
                 } else {
                     if (run in minLen..maxLen) {
-                        val cx = x - run / 2f
-                        val cy = y.toFloat()
-                        val dist = hypot((cx - originX).toDouble(), (cy - originY).toDouble()).toFloat()
-                        if (dist < maxDist && dist < bestD) {
-                            bestD = dist
-                            bestX = cx
-                            bestY = cy
-                            found = true
+                        val x0 = x - run
+                        val x1 = x - 1
+                        // thin-bar test: above and below must not be red (rejects red scenery)
+                        if (isThinBar(px, w, h, x0, x1, y)) {
+                            val cx = (x0 + x1) / 2f
+                            val cy = y.toFloat()
+                            val dist = hypot((cx - originX).toDouble(), (cy - originY).toDouble()).toFloat()
+                            if (dist < maxDist && dist < bestD) {
+                                bestD = dist
+                                bestX = cx
+                                bestY = cy
+                                found = true
+                            }
                         }
                     }
                     run = 0
@@ -71,12 +77,10 @@ class EnemyDetector {
             return null
         }
 
-        // Full-res bar point, then drop to the torso centre.
         val barX = bestX * step
         val barY = bestY * step
         val bodyY = barY + Config.bodyOffsetPx
 
-        // Raw velocity from the previous frame.
         var rawVx = 0f
         var rawVy = 0f
         if (hasPrev) {
@@ -89,7 +93,6 @@ class EnemyDetector {
         prevTime = now
         hasPrev = true
 
-        // Smooth velocity over the last few frames to kill detector jitter.
         vHistX[histIdx] = rawVx
         vHistY[histIdx] = rawVy
         histIdx = (histIdx + 1) % histSize
@@ -103,11 +106,22 @@ class EnemyDetector {
         val vx = sumX / histCount
         val vy = sumY / histCount
 
-        // Lead by actual flight time to the target plus capture/inject latency.
         val dist = hypot((barX - Config.attackBtnX).toDouble(), (bodyY - Config.attackBtnY).toDouble()).toFloat()
         val flight = dist / Config.bulletSpeed.coerceAtLeast(1f) + Config.latencyMs / 1000f
 
         return Target(barX + vx * flight, bodyY + vy * flight, vx, vy)
+    }
+
+    // true if the red strip is thin: the band ~2 rows above and below is NOT red.
+    private fun isThinBar(px: IntArray, w: Int, h: Int, x0: Int, x1: Int, y: Int): Boolean {
+        val xs = intArrayOf(x0 + (x1 - x0) / 4, x0 + (x1 - x0) / 2, x0 + (x1 - x0) * 3 / 4)
+        fun rowMostlyRed(yy: Int): Boolean {
+            if (yy < 0 || yy >= h) return false
+            var c = 0
+            for (xx in xs) if (isRed(px[yy * w + xx])) c++
+            return c >= 2
+        }
+        return !rowMostlyRed(y - 2) && !rowMostlyRed(y + 2)
     }
 
     private fun isRed(c: Int): Boolean {
