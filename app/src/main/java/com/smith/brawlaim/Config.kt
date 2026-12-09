@@ -28,8 +28,8 @@ object Config {
     @Volatile var redGMax = 110
     @Volatile var redBMax = 110
 
-    // Health-bar size window measured on the 1/4 downscale (pixels).
-    @Volatile var minBarPx = 10
+    // Health-bar size window measured on the 1/3 downscale (pixels).
+    @Volatile var minBarPx = 4
     @Volatile var maxBarPx = 400
 
     // Last detected target (SCREEN pixels), set by CaptureService, read by the fire pad.

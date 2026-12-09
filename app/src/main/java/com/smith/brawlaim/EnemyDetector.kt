@@ -3,13 +3,15 @@ package com.smith.brawlaim
 import android.graphics.Bitmap
 import kotlin.math.hypot
 
-// Finds enemy HP bars (thin red horizontal strips) and predicts the lead point.
-// The thinness test rejects large red scenery (walls, barrels) that share the HP-bar colour.
+// Finds enemy HP bars (segmented red strips) and predicts the lead point.
+// Runs are merged across the segment gaps so the centroid is the true bar centre;
+// a thinness test rejects large red scenery.
 class EnemyDetector {
 
     data class Target(val x: Float, val y: Float, val vx: Float, val vy: Float)
 
-    private val step = 4
+    private val step = 3
+    private val gapMax = 8
     private val histSize = 3
     private val vHistX = FloatArray(histSize)
     private val vHistY = FloatArray(histSize)
@@ -31,6 +33,17 @@ class EnemyDetector {
         small.getPixels(px, 0, w, 0, 0, w, h)
         small.recycle()
 
+        // cache thresholds once per frame (no per-pixel volatile reads)
+        val rr = Config.redR
+        val gmax = Config.redGMax
+        val bmax = Config.redBMax
+        fun redAt(c: Int): Boolean {
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            return r > rr && g < gmax && b < bmax && (r - g) > 40 && (r - b) > 40
+        }
+
         val originX = Config.attackBtnX / step
         val originY = Config.attackBtnY / step
         val maxDist = h * Config.fov
@@ -42,33 +55,48 @@ class EnemyDetector {
         var bestY = 0f
         var found = false
 
+        fun consider(x0: Int, x1: Int, y: Int) {
+            val wdt = x1 - x0 + 1
+            if (wdt !in minLen..maxLen) return
+            // reject red scenery: row just above/below must not be mostly red
+            if (rowMostlyRed(px, w, h, x0, x1, y - 2, ::redAt)) return
+            if (rowMostlyRed(px, w, h, x0, x1, y + 2, ::redAt)) return
+            val cx = (x0 + x1) / 2f
+            val cy = y.toFloat()
+            val dist = hypot((cx - originX).toDouble(), (cy - originY).toDouble()).toFloat()
+            if (dist < maxDist && dist < bestD) {
+                bestD = dist
+                bestX = cx
+                bestY = cy
+                found = true
+            }
+        }
+
         for (y in 0 until h) {
             val rowBase = y * w
-            var run = 0
+            var runStart = -1
+            var segStart = -1
+            var segEnd = -1
             for (x in 0..w) {
-                val red = x < w && isRed(px[rowBase + x])
+                val red = x < w && redAt(px[rowBase + x])
                 if (red) {
-                    run++
+                    if (runStart < 0) runStart = x
                 } else {
-                    if (run in minLen..maxLen) {
-                        val x0 = x - run
-                        val x1 = x - 1
-                        // thin-bar test: above and below must not be red (rejects red scenery)
-                        if (isThinBar(px, w, h, x0, x1, y)) {
-                            val cx = (x0 + x1) / 2f
-                            val cy = y.toFloat()
-                            val dist = hypot((cx - originX).toDouble(), (cy - originY).toDouble()).toFloat()
-                            if (dist < maxDist && dist < bestD) {
-                                bestD = dist
-                                bestX = cx
-                                bestY = cy
-                                found = true
-                            }
+                    if (runStart >= 0) {
+                        val rs = runStart
+                        val re = x - 1
+                        runStart = -1
+                        if (segEnd >= 0 && rs - segEnd <= gapMax) {
+                            segEnd = re
+                        } else {
+                            if (segEnd >= 0) consider(segStart, segEnd, y)
+                            segStart = rs
+                            segEnd = re
                         }
                     }
-                    run = 0
                 }
             }
+            if (segEnd >= 0) consider(segStart, segEnd, y)
         }
 
         if (!found) {
@@ -112,25 +140,14 @@ class EnemyDetector {
         return Target(barX + vx * flight, bodyY + vy * flight, vx, vy)
     }
 
-    // true if the red strip is thin: measure vertical thickness at its centre column.
-    private fun isThinBar(px: IntArray, w: Int, h: Int, x0: Int, x1: Int, y: Int): Boolean {
-        val cx = (x0 + x1) / 2
-        var up = y
-        var down = y
-        while (up - 1 >= 0 && isRed(px[(up - 1) * w + cx])) up--
-        while (down + 1 < h && isRed(px[(down + 1) * w + cx])) down++
-        val thickness = down - up + 1
-        return thickness in 1..7
-    }
-
-    private fun isRed(c: Int): Boolean {
-        val r = (c shr 16) and 0xFF
-        val g = (c shr 8) and 0xFF
-        val b = c and 0xFF
-        return r > Config.redR &&
-            g < Config.redGMax &&
-            b < Config.redBMax &&
-            (r - g) > 40 &&
-            (r - b) > 40
+    private fun rowMostlyRed(
+        px: IntArray, w: Int, h: Int, x0: Int, x1: Int, yy: Int,
+        redAt: (Int) -> Boolean
+    ): Boolean {
+        if (yy < 0 || yy >= h) return false
+        val xs = intArrayOf(x0 + (x1 - x0) / 4, (x0 + x1) / 2, x0 + (x1 - x0) * 3 / 4)
+        var c = 0
+        for (xx in xs) if (redAt(px[yy * w + xx])) c++
+        return c >= 2
     }
 }
