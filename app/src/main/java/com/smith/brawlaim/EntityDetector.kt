@@ -150,16 +150,9 @@ class EntityDetector(context: Context) {
                     val x2 = (cx + bw / 2 - padX) / scale
                     val y2 = (cy + bh / 2 - padY) / scale
 
-                    var gx: Float
-                    var gy: Float
-                    val kpConf = if (channels >= kpBase + 3) v(kpBase + 2, a) else 0f
-                    if (channels >= kpBase + 3 && kpConf >= 0.2f) {
-                        gx = (v(kpBase, a) - padX) / scale
-                        gy = (v(kpBase + 1, a) - padY) / scale
-                    } else {
-                        gx = (x1 + x2) / 2f
-                        gy = y2
-                    }
+                    // Use the box (visibly on the enemy); the pose ground-keypoint decodes unreliably here.
+                    val gx = (x1 + x2) / 2f
+                    val gy = y2
                     cands.add(Cand(x1, y1, x2, y2, conf, gx, gy))
                 }
             }
@@ -188,11 +181,20 @@ class EntityDetector(context: Context) {
             }
         }
 
+        // Aim at the enemy CLOSEST to the player, ignoring the HUD strips
+        // (top scoreboard and bottom control/button bar) where red UI gets misdetected.
         var chosen: Cand? = null
+        val cx0 = sw / 2f
+        val cy0 = sh / 2f
+        val topM = sh * 0.08f
+        val botM = sh * 0.80f
+        var bestD = Float.MAX_VALUE
         for (k in kept) {
             if (k.conf < Config.detConf) continue
             if (k.gx < 0 || k.gy < 0 || k.gx > sw || k.gy > sh) continue
-            if (chosen == null || k.conf > chosen!!.conf) chosen = k
+            if (k.gy < topM || k.gy > botM) continue
+            val d = hypot((k.gx - cx0).toDouble(), (k.gy - cy0).toDouble()).toFloat()
+            if (d < bestD) { bestD = d; chosen = k }
         }
 
         if (canvas != null) {
