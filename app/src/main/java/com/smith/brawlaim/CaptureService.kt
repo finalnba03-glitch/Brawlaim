@@ -7,7 +7,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -71,12 +73,19 @@ class CaptureService : Service() {
             try {
                 if (!Config.enabled) return@setOnImageAvailableListener
                 val frame = toBitmap(img)
+                var canvas: Canvas? = null
+                var ps = 1f
                 if (Config.previewOn) {
                     val pw = (frame.width / 4).coerceAtLeast(1)
                     val ph = (frame.height / 4).coerceAtLeast(1)
-                    Config.previewBmp = Bitmap.createScaledBitmap(frame, pw, ph, false)
+                    val bmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+                    val c = Canvas(bmp)
+                    c.drawBitmap(frame, null, Rect(0, 0, pw, ph), null)
+                    canvas = c
+                    ps = pw.toFloat() / frame.width
+                    Config.previewBmp = bmp
                 }
-                val t = detector.detect(frame, System.currentTimeMillis())
+                val t = detector.detect(frame, System.currentTimeMillis(), canvas, ps)
                 frame.recycle()
                 if (t == null) {
                     Config.lastFound = false

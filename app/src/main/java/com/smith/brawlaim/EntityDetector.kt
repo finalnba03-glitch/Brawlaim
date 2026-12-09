@@ -5,8 +5,12 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import java.nio.FloatBuffer
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -16,6 +20,8 @@ class EntityDetector(context: Context) {
 
     data class Target(val x: Float, val y: Float, val vx: Float, val vy: Float)
 
+    private class Cand(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val conf: Float, val gx: Float, val gy: Float)
+
     private val env = OrtEnvironment.getEnvironment()
     private var session: OrtSession? = null
     private var inputName: String? = null
@@ -23,7 +29,6 @@ class EntityDetector(context: Context) {
     private val inW = 640
     private val nClasses = 6
     private val enemyClass = 2
-    private var reportedShape = false
 
     private var hasPrev = false
     private var prevX = 0f
@@ -48,18 +53,18 @@ class EntityDetector(context: Context) {
         }
     }
 
-    fun detect(frame: Bitmap, now: Long): Target? {
+    fun detect(frame: Bitmap, now: Long, canvas: Canvas?, previewScale: Float): Target? {
         val s = session ?: return null
         val name = inputName ?: return null
         try {
-            return run(s, name, frame, now)
+            return run(s, name, frame, now, canvas, previewScale)
         } catch (e: Throwable) {
             Config.detInfo = "RUN ERR: ${e.javaClass.simpleName} ${e.message}"
             return null
         }
     }
 
-    private fun run(session: OrtSession, name: String, frame: Bitmap, now: Long): Target? {
+    private fun run(session: OrtSession, name: String, frame: Bitmap, now: Long, canvas: Canvas?, ps: Float): Target? {
         val sw = frame.width
         val sh = frame.height
         if (sw < 8 || sh < 8) return null
@@ -89,11 +94,7 @@ class EntityDetector(context: Context) {
         }
 
         val shape = longArrayOf(1, 3, inH.toLong(), inW.toLong())
-        var bestD = Float.MAX_VALUE
-        var bx = 0f
-        var by = 0f
-        var found = false
-        var nEnemy = 0
+        val cands = ArrayList<Cand>()
         var maxConf = 0f
 
         OnnxTensor.createTensor(env, FloatBuffer.wrap(input), shape).use { tensor ->
@@ -101,8 +102,7 @@ class EntityDetector(context: Context) {
                 val out = result.get(0) as OnnxTensor
                 val dims = out.info.shape
                 val fb = out.floatBuffer
-                val total = fb.remaining()
-                val arr = FloatArray(total)
+                val arr = FloatArray(fb.remaining())
                 fb.get(arr)
 
                 var channels: Int
@@ -115,11 +115,6 @@ class EntityDetector(context: Context) {
                 } else {
                     Config.detInfo = "bad out dims=${dims.joinToString(",")}"
                     return null
-                }
-
-                if (!reportedShape) {
-                    Config.detInfo = "out=${dims.joinToString(",")} ch=$channels a=$anchors"
-                    reportedShape = true
                 }
 
                 val end2end = channels == 9
@@ -139,38 +134,68 @@ class EntityDetector(context: Context) {
                         }
                         conf = best; classId = bc; kpBase = 4 + nClasses
                     }
-                    if (classId == enemyClass) {
-                        nEnemy++
-                        if (conf > maxConf) maxConf = conf
-                    }
                     if (classId != enemyClass) continue
-                    if (conf < Config.detConf) continue
+                    if (conf > maxConf) maxConf = conf
+                    if (conf < 0.30f) continue
 
-                    val kpx = if (channels >= kpBase + 3) v(kpBase, a) else Float.NaN
-                    val kpy = if (channels >= kpBase + 3) v(kpBase + 1, a) else Float.NaN
+                    val cx = v(0, a); val cy = v(1, a); val bw = v(2, a); val bh = v(3, a)
+                    val x1 = (cx - bw / 2 - padX) / scale
+                    val y1 = (cy - bh / 2 - padY) / scale
+                    val x2 = (cx + bw / 2 - padX) / scale
+                    val y2 = (cy + bh / 2 - padY) / scale
+
+                    var gx: Float
+                    var gy: Float
                     val kpConf = if (channels >= kpBase + 3) v(kpBase + 2, a) else 0f
-
-                    var mx: Float
-                    var my: Float
-                    if (!kpx.isNaN() && kpConf >= 0.2f) {
-                        mx = kpx; my = kpy
+                    if (channels >= kpBase + 3 && kpConf >= 0.2f) {
+                        gx = (v(kpBase, a) - padX) / scale
+                        gy = (v(kpBase + 1, a) - padY) / scale
                     } else {
-                        mx = v(0, a); my = v(1, a) + v(3, a) / 2f
+                        gx = (x1 + x2) / 2f
+                        gy = y2
                     }
-
-                    val fx = (mx - padX) / scale
-                    val fy = (my - padY) / scale
-                    if (fx < 0 || fy < 0 || fx > sw || fy > sh) continue
-
-                    val dist = hypot((fx - Config.attackBtnX).toDouble(), (fy - Config.attackBtnY).toDouble()).toFloat()
-                    if (dist < bestD) { bestD = dist; bx = fx; by = fy; found = true }
+                    cands.add(Cand(x1, y1, x2, y2, conf, gx, gy))
                 }
             }
         }
 
-        Config.detInfo = "enemies=$nEnemy maxConf=${"%.2f".format(maxConf)}"
+        // greedy NMS per enemy
+        cands.sortByDescending { it.conf }
+        val kept = ArrayList<Cand>()
+        for (c in cands) {
+            var ok = true
+            for (k in kept) {
+                if (iou(c, k) > 0.5f) { ok = false; break }
+            }
+            if (ok) kept.add(c)
+        }
 
-        if (!found) { hasPrev = false; hc = 0; return null }
+        // draw boxes on the preview
+        if (canvas != null) {
+            val boxPaint = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 3f; isAntiAlias = true }
+            val dotPaint = Paint().apply { style = Paint.Style.FILL; isAntiAlias = true }
+            for (k in kept) {
+                boxPaint.color = if (k.conf >= Config.detConf) Color.GREEN else Color.YELLOW
+                canvas.drawRect(k.x1 * ps, k.y1 * ps, k.x2 * ps, k.y2 * ps, boxPaint)
+                dotPaint.color = Color.MAGENTA
+                canvas.drawCircle(k.gx * ps, k.gy * ps, 5f, dotPaint)
+            }
+        }
+
+        var chosen: Cand? = null
+        var bestD = Float.MAX_VALUE
+        for (k in kept) {
+            if (k.conf < Config.detConf) continue
+            if (k.gx < 0 || k.gy < 0 || k.gx > sw || k.gy > sh) continue
+            val d = hypot((k.gx - Config.attackBtnX).toDouble(), (k.gy - Config.attackBtnY).toDouble()).toFloat()
+            if (d < bestD) { bestD = d; chosen = k }
+        }
+
+        Config.detInfo = "kept=${kept.size} max=${"%.2f".format(maxConf)} pick=${chosen?.conf?.let { "%.2f".format(it) } ?: "-"}"
+
+        val ch = chosen ?: run { hasPrev = false; hc = 0; return null }
+        val bx = ch.gx
+        val by = ch.gy
 
         var rawVx = 0f; var rawVy = 0f
         if (hasPrev) {
@@ -190,5 +215,14 @@ class EntityDetector(context: Context) {
         val dist = hypot((bx - Config.attackBtnX).toDouble(), (by - Config.attackBtnY).toDouble()).toFloat()
         val flight = dist / Config.bulletSpeed.coerceAtLeast(1f) + Config.latencyMs / 1000f
         return Target(bx + vx * flight, by + vy * flight, vx, vy)
+    }
+
+    private fun iou(a: Cand, b: Cand): Float {
+        val ix1 = max(a.x1, b.x1); val iy1 = max(a.y1, b.y1)
+        val ix2 = min(a.x2, b.x2); val iy2 = min(a.y2, b.y2)
+        val iw = max(0f, ix2 - ix1); val ih = max(0f, iy2 - iy1)
+        val inter = iw * ih
+        val ua = (a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - inter
+        return if (ua <= 0f) 0f else inter / ua
     }
 }
