@@ -34,8 +34,13 @@ class CaptureService : Service() {
         val data = intent?.getParcelableExtra<Intent>("data") ?: return START_NOT_STICKY
         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projection = mgr.getMediaProjection(resCode, data)
-        startCapture()
-        return START_STICKY
+        try {
+            startCapture()
+        } catch (t: Throwable) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_NOT_STICKY
     }
 
     private fun startCapture() {
@@ -45,6 +50,14 @@ class CaptureService : Service() {
         val m = resources.displayMetrics
         val w = m.widthPixels
         val h = m.heightPixels
+
+        // Android 14+ requires a registered callback before createVirtualDisplay.
+        projection!!.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                display?.release()
+                display = null
+            }
+        }, handler)
 
         reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         display = projection!!.createVirtualDisplay(
