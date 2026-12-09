@@ -9,8 +9,13 @@ object Config {
     @Volatile var attackBtnY = 0f
     @Volatile var dragRadius = 320f          // how far the finger drags to set full aim
 
-    // Prediction lead in seconds (multiplied by measured target velocity).  // CALIBRATE per brawler
-    @Volatile var leadFactor = 0.18f
+    // --- prediction model ---
+    // Projectile speed in screen px/sec (flight time = distance / speed).  // CALIBRATE per brawler
+    @Volatile var bulletSpeed = 2600f
+    // Extra lead time (sec) to cover capture+injection lag.
+    @Volatile var latencyMs = 70f
+    // How far below the HP bar the body centre sits, in FULL-res px.
+    @Volatile var bodyOffsetPx = 45f
 
     // Field of view: ignore enemies farther than this fraction of screen height from aim origin.
     @Volatile var fov = 1.0f
@@ -26,4 +31,9 @@ object Config {
     // Health-bar size window measured on the 1/4 downscale (pixels).
     @Volatile var minBarPx = 24
     @Volatile var maxBarPx = 400
+
+    // Last detected target (SCREEN pixels), set by CaptureService, read by the fire pad.
+    @Volatile var lastTx = 0f
+    @Volatile var lastTy = 0f
+    @Volatile var lastFound = false
 }

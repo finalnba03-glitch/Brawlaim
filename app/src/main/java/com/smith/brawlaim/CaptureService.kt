@@ -73,15 +73,13 @@ class CaptureService : Service() {
                 val frame = toBitmap(img)
                 val t = detector.detect(frame, System.currentTimeMillis())
                 frame.recycle()
-                if (t == null) return@setOnImageAvailableListener
-                val now = System.currentTimeMillis()
-                if (now - lastFire >= Config.fireIntervalMs) {
-                    lastFire = now
-                    AimAccessibilityService.instance?.fireAimed(
-                        t.x - Config.attackBtnX,
-                        t.y - Config.attackBtnY
-                    )
+                if (t == null) {
+                    Config.lastFound = false
+                    return@setOnImageAvailableListener
                 }
+                Config.lastTx = t.x
+                Config.lastTy = t.y
+                Config.lastFound = true
             } catch (_: Exception) {
             } finally {
                 img.close()

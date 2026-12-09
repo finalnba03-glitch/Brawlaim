@@ -8,13 +8,19 @@ class EnemyDetector {
 
     data class Target(val x: Float, val y: Float, val vx: Float, val vy: Float)
 
+    private val step = 4
+    private val histSize = 3
+    private val vHistX = FloatArray(histSize)
+    private val vHistY = FloatArray(histSize)
+    private var histCount = 0
+    private var histIdx = 0
+
     private var hasPrev = false
     private var prevX = 0f
     private var prevY = 0f
     private var prevTime = 0L
 
     fun detect(frame: Bitmap, now: Long): Target? {
-        val step = 4
         val w = frame.width / step
         val h = frame.height / step
         if (w < 8 || h < 8) return null
@@ -61,27 +67,47 @@ class EnemyDetector {
 
         if (!found) {
             hasPrev = false
+            histCount = 0
             return null
         }
 
-        // The bar floats above the body; drop a little to the torso.
-        val nx = bestX * step
-        val ny = (bestY + 10f) * step
+        // Full-res bar point, then drop to the torso centre.
+        val barX = bestX * step
+        val barY = bestY * step
+        val bodyY = barY + Config.bodyOffsetPx
 
-        var vx = 0f
-        var vy = 0f
+        // Raw velocity from the previous frame.
+        var rawVx = 0f
+        var rawVy = 0f
         if (hasPrev) {
             val dt = ((now - prevTime).coerceAtLeast(16)).toFloat() / 1000f
-            vx = (nx - prevX) / dt
-            vy = (ny - prevY) / dt
+            rawVx = (barX - prevX) / dt
+            rawVy = (bodyY - prevY) / dt
         }
-        prevX = nx
-        prevY = ny
+        prevX = barX
+        prevY = bodyY
         prevTime = now
         hasPrev = true
 
-        val lead = Config.leadFactor
-        return Target(nx + vx * lead, ny + vy * lead, vx, vy)
+        // Smooth velocity over the last few frames to kill detector jitter.
+        vHistX[histIdx] = rawVx
+        vHistY[histIdx] = rawVy
+        histIdx = (histIdx + 1) % histSize
+        if (histCount < histSize) histCount++
+        var sumX = 0f
+        var sumY = 0f
+        for (i in 0 until histCount) {
+            sumX += vHistX[i]
+            sumY += vHistY[i]
+        }
+        val vx = sumX / histCount
+        val vy = sumY / histCount
+
+        // Lead by actual flight time to the target plus capture/inject latency.
+        val dist = hypot((barX - Config.attackBtnX).toDouble(), (bodyY - Config.attackBtnY).toDouble()).toFloat()
+        val flight = dist / Config.bulletSpeed.coerceAtLeast(1f) + Config.latencyMs / 1000f
+
+        return Target(barX + vx * flight, bodyY + vy * flight, vx, vy)
     }
 
     private fun isRed(c: Int): Boolean {

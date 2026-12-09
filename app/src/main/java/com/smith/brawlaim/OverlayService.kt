@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -26,6 +27,8 @@ class OverlayService : Service() {
     private lateinit var bubbleLp: WindowManager.LayoutParams
     private var panelView: View? = null
     private lateinit var panelLp: WindowManager.LayoutParams
+    private var padView: View? = null
+    private lateinit var padLp: WindowManager.LayoutParams
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,9 +50,10 @@ class OverlayService : Service() {
         }
 
         buildBubble()
+        updateFirePad()
     }
 
-    // ---- small floating launcher bubble ----
+    // ================= launcher bubble =================
     private fun buildBubble() {
         val size = (56 * dp).toInt()
         bubbleView = TextView(this).apply {
@@ -74,10 +78,8 @@ class OverlayService : Service() {
             y = (400 * dp).toInt()
         }
 
-        var downX = 0f; var downY = 0f
-        var startX = 0; var startY = 0
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
         var moved = false; var downT = 0L
-
         bubbleView.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -86,11 +88,9 @@ class OverlayService : Service() {
                     moved = false; downT = SystemClock.uptimeMillis()
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - downX
-                    val dy = e.rawY - downY
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
                     if (abs(dx) > 12 * dp || abs(dy) > 12 * dp) moved = true
-                    bubbleLp.x = startX + dx.toInt()
-                    bubbleLp.y = startY + dy.toInt()
+                    bubbleLp.x = startX + dx.toInt(); bubbleLp.y = startY + dy.toInt()
                     runCatching { wm.updateViewLayout(bubbleView, bubbleLp) }
                 }
                 MotionEvent.ACTION_UP -> {
@@ -104,7 +104,7 @@ class OverlayService : Service() {
 
     private fun togglePanel() {
         if (panelView != null) {
-            runCatching { wm.removeViewImmediate(panelView) }
+            runCatching { wm.removeViewImmediate(panelView!!) }
             panelView = null
             return
         }
@@ -112,24 +112,90 @@ class OverlayService : Service() {
         wm.addView(panelView, panelLp)
     }
 
+    // ================= fire pad (attack button) =================
+    private fun updateFirePad() {
+        if (Config.enabled) {
+            if (padView == null) buildPad()
+        } else {
+            padView?.let { runCatching { wm.removeViewImmediate(it) } }
+            padView = null
+        }
+    }
+
+    private fun buildPad() {
+        val sz = (104 * dp).toInt()
+        val v = TextView(this).apply {
+            text = "ATK"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x662D6CDF)
+                setStroke((2 * dp).toInt(), 0xAAFFFFFF.toInt())
+            }
+        }
+        padLp = WindowManager.LayoutParams(
+            sz, sz,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (resources.displayMetrics.widthPixels * 0.78f).toInt()
+            y = (resources.displayMetrics.heightPixels * 0.60f).toInt()
+        }
+
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
+        v.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY
+                    startX = padLp.x; startY = padLp.y; moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (abs(dx) > 14 * dp || abs(dy) > 14 * dp) moved = true
+                    padLp.x = startX + dx.toInt(); padLp.y = startY + dy.toInt()
+                    runCatching { wm.updateViewLayout(v, padLp) }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) fireFromPad()
+                }
+            }
+            true
+        }
+        padView = v
+        wm.addView(v, padLp)
+    }
+
+    private fun fireFromPad() {
+        if (!Config.enabled || !Config.lastFound) return
+        val ox = Config.attackBtnX
+        val oy = Config.attackBtnY
+        if (ox <= 0f || oy <= 0f) return
+        AimAccessibilityService.instance?.fireAimed(ox, oy, Config.lastTx - ox, Config.lastTy - oy)
+    }
+
+    // ================= settings panel =================
     private fun buildPanel(): View {
+        val frame = FrameLayout(this)
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xE6000000.toInt())
-            setPadding(24, 20, 24, 20)
+            setPadding(24, 18, 24, 18)
         }
 
-        // header: drag + close-to-bubble
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val drag = TextView(this).apply {
             text = "\u2630 \u0434\u0432\u0438\u0433\u0430\u0442\u044c"
             setTextColor(Color.WHITE)
-            setPadding(0, 0, 40, 20)
+            setPadding(0, 0, 40, 16)
         }
         val hide = TextView(this).apply {
             text = "\u2715"
             setTextColor(Color.WHITE)
-            setPadding(20, 0, 0, 20)
+            setPadding(20, 0, 0, 16)
             setOnClickListener { togglePanel() }
         }
         header.addView(drag)
@@ -146,24 +212,30 @@ class OverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     panelLp.x = hStartX + (e.rawX - hDownX).toInt()
                     panelLp.y = hStartY + (e.rawY - hDownY).toInt()
-                    runCatching { wm.updateViewLayout(outer, panelLp) }
+                    runCatching { wm.updateViewLayout(frame, panelLp) }
                 }
             }
             true
         }
 
-        // scrollable controls
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun addLabel(t: String) = content.addView(TextView(this).apply {
             text = t; setTextColor(Color.WHITE); setPadding(0, (6 * dp).toInt(), 0, 0)
         })
 
-        addLabel("")
         val toggle = ToggleButton(this).apply {
             textOn = "ON"; textOff = "OFF"; isChecked = Config.enabled
-            setOnCheckedChangeListener { _, v -> Config.enabled = v }
+            setOnCheckedChangeListener { _, v ->
+                Config.enabled = v
+                updateFirePad()
+            }
         }
         content.addView(toggle)
+        content.addView(Button(this).apply {
+            text = "ЗАДАТЬ КНОПКУ АТАКИ (тап)"
+            setOnClickListener { startCalibrate() }
+        })
+        addLabel("ATK = курок: тащи куда удобно, НЕ поверх кнопки атаки. Тап по ATK — выстрел в цель.")
 
         fun slider(label: String, init: Float, min: Float, max: Float, set: (Float) -> Unit) {
             addLabel(label)
@@ -179,55 +251,91 @@ class OverlayService : Service() {
             })
         }
 
-        slider("lead", Config.leadFactor, 0f, 0.5f) { Config.leadFactor = it }
-        slider("fire ms", Config.fireIntervalMs.toFloat(), 80f, 600f) { Config.fireIntervalMs = it.toLong() }
+        slider("bullet px/s", Config.bulletSpeed, 800f, 6000f) { Config.bulletSpeed = it }
+        slider("latency ms", Config.latencyMs, 0f, 200f) { Config.latencyMs = it }
+        slider("body offset", Config.bodyOffsetPx, 0f, 160f) { Config.bodyOffsetPx = it }
         slider("drag radius", Config.dragRadius, 100f, 700f) { Config.dragRadius = it }
         slider("red R", Config.redR.toFloat(), 90f, 240f) { Config.redR = it.toInt() }
         slider("red G max", Config.redGMax.toFloat(), 40f, 200f) { Config.redGMax = it.toInt() }
         slider("min bar px", Config.minBarPx.toFloat(), 8f, 120f) { Config.minBarPx = it.toInt() }
 
-        content.addView(Button(this).apply {
-            text = "ЗАДАТЬ КНОПКУ АТАКИ (тап)"
-            setOnClickListener { startCalibrate() }
-        })
-
         val scroll = ScrollView(this).apply { addView(content) }
         outer.addView(scroll, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // resize corner handle
-        val resize = TextView(this).apply {
-            text = "\u2921 \u0440\u0430\u0437\u043c\u0435\u0440"
-            setTextColor(Color.WHITE)
-            gravity = Gravity.END
-            setPadding(0, (10 * dp).toInt(), 0, 0)
-        }
-        outer.addView(resize)
+        frame.addView(outer, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
-        var rDownX = 0f; var rDownY = 0f; var rW = 0; var rH = 0
-        resize.setOnTouchListener { _, e ->
+        // four corner resize handles
+        addCorner(frame, Gravity.TOP or Gravity.START, 0)
+        addCorner(frame, Gravity.TOP or Gravity.END, 1)
+        addCorner(frame, Gravity.BOTTOM or Gravity.START, 2)
+        addCorner(frame, Gravity.BOTTOM or Gravity.END, 3)
+
+        return frame
+    }
+
+    private fun addCorner(frame: FrameLayout, corner: Int, mode: Int) {
+        val sz = (22 * dp).toInt()
+        val h = View(this).apply {
+            setBackgroundColor(0x88FFFFFF.toInt())
+        }
+        frame.addView(h, FrameLayout.LayoutParams(sz, sz, corner))
+
+        var dX = 0f; var dY = 0f; var sX = 0; var sY = 0; var sW = 0; var sH = 0
+        h.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    rDownX = e.rawX; rDownY = e.rawY
-                    rW = panelLp.width; rH = panelLp.height
+                    dX = e.rawX; dY = e.rawY
+                    sX = panelLp.x; sY = panelLp.y; sW = panelLp.width; sH = panelLp.height
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    panelLp.width = (rW + (e.rawX - rDownX)).toInt().coerceAtLeast((120 * dp).toInt())
-                    panelLp.height = (rH + (e.rawY - rDownY)).toInt().coerceAtLeast((120 * dp).toInt())
-                    runCatching { wm.updateViewLayout(outer, panelLp) }
+                    val dx = (e.rawX - dX).toInt()
+                    val dy = (e.rawY - dY).toInt()
+                    val minW = (120 * dp).toInt()
+                    val minH = (120 * dp).toInt()
+                    when (mode) {
+                        0 -> {
+                            val nw = sW - dx
+                            if (nw > minW) { panelLp.width = nw; panelLp.x = sX + dx }
+                            val nh = sH - dy
+                            if (nh > minH) { panelLp.height = nh; panelLp.y = sY + dy }
+                        }
+                        1 -> {
+                            val nw = sW + dx
+                            if (nw > minW) panelLp.width = nw
+                            val nh = sH - dy
+                            if (nh > minH) { panelLp.height = nh; panelLp.y = sY + dy }
+                        }
+                        2 -> {
+                            val nw = sW - dx
+                            if (nw > minW) { panelLp.width = nw; panelLp.x = sX + dx }
+                            val nh = sH + dy
+                            if (nh > minH) panelLp.height = nh
+                        }
+                        3 -> {
+                            val nw = sW + dx
+                            if (nw > minW) panelLp.width = nw
+                            val nh = sH + dy
+                            if (nh > minH) panelLp.height = nh
+                        }
+                    }
+                    runCatching { wm.updateViewLayout(frame, panelLp) }
                 }
             }
             true
         }
-
-        return outer
     }
 
-    // Full-screen one-tap calibration: hide panel, catch a single tap, store it as attack-button centre.
+    // One-tap calibration of the REAL attack button (must stay uncovered for injection).
     private fun startCalibrate() {
         if (panelView != null) {
             runCatching { wm.removeViewImmediate(panelView!!) }
             panelView = null
+        }
+        if (padView != null) {
+            runCatching { wm.removeViewImmediate(padView!!) }
+            padView = null
         }
 
         val hint = TextView(this).apply {
@@ -266,6 +374,7 @@ class OverlayService : Service() {
                 runCatching { wm.removeViewImmediate(hint) }
                 panelView = buildPanel()
                 runCatching { wm.addView(panelView, panelLp) }
+                updateFirePad()
             }
             true
         }
@@ -276,7 +385,9 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         runCatching { wm.removeViewImmediate(bubbleView) }
+        padView?.let { runCatching { wm.removeViewImmediate(it) } }
         panelView?.let { runCatching { wm.removeViewImmediate(it) } }
+        padView = null
         panelView = null
         super.onDestroy()
     }
