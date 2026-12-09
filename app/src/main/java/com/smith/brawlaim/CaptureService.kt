@@ -24,7 +24,7 @@ class CaptureService : Service() {
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
-    private val detector = EnemyDetector()
+    private val detector by lazy { EntityDetector(applicationContext) }
     private var lastFire = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

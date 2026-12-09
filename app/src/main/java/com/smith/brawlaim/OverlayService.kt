@@ -287,6 +287,7 @@ class OverlayService : Service() {
             })
         }
 
+        slider("AI conf", Config.detConf, 0.2f, 0.9f) { Config.detConf = it }
         slider("bullet px/s", Config.bulletSpeed, 800f, 6000f) { Config.bulletSpeed = it }
         slider("latency ms", Config.latencyMs, 0f, 200f) { Config.latencyMs = it }
         slider("body offset", Config.bodyOffsetPx, 0f, 160f) { Config.bodyOffsetPx = it }

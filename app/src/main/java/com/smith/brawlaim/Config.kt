@@ -43,4 +43,7 @@ object Config {
     // Live preview of what the capture sees (tuning aid).
     @Volatile var previewOn = false
     @Volatile var previewBmp: android.graphics.Bitmap? = null
+
+    // Neural detector confidence threshold.
+    @Volatile var detConf = 0.5f
 }
