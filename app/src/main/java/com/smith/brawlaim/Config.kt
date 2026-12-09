@@ -46,4 +46,6 @@ object Config {
 
     // Neural detector confidence threshold.
     @Volatile var detConf = 0.5f
+    // Detector diagnostics shown in the panel.
+    @Volatile var detInfo = "..."
 }

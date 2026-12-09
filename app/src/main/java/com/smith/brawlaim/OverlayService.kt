@@ -35,7 +35,14 @@ class OverlayService : Service() {
     private var dotView: View? = null
     private lateinit var dotLp: WindowManager.LayoutParams
     private var previewView: ImageView? = null
+    private var statusView: TextView? = null
     private val ui = Handler(Looper.getMainLooper())
+    private val statusTick = object : Runnable {
+        override fun run() {
+            statusView?.text = Config.detInfo + "  f=" + Config.lastFound
+            ui.postDelayed(this, 300)
+        }
+    }
     private val dotTick = object : Runnable {
         override fun run() {
             val dv = dotView ?: return
@@ -79,6 +86,7 @@ class OverlayService : Service() {
 
         buildBubble()
         updateFirePad()
+        ui.post(statusTick)
     }
 
     // ================= launcher bubble =================
@@ -250,6 +258,13 @@ class OverlayService : Service() {
         fun addLabel(t: String) = content.addView(TextView(this).apply {
             text = t; setTextColor(Color.WHITE); setPadding(0, (6 * dp).toInt(), 0, 0)
         })
+
+        statusView = TextView(this).apply {
+            setTextColor(Color.YELLOW)
+            setPadding(0, 0, 0, (8 * dp).toInt())
+            text = Config.detInfo
+        }
+        content.addView(statusView)
 
         val toggle = ToggleButton(this).apply {
             textOn = "ON"; textOff = "OFF"; isChecked = Config.enabled
@@ -484,6 +499,8 @@ class OverlayService : Service() {
     override fun onDestroy() {
         ui.removeCallbacks(dotTick)
         ui.removeCallbacks(previewTick)
+        ui.removeCallbacks(statusTick)
+        statusView = null
         previewView?.let { runCatching { wm.removeViewImmediate(it) } }
         previewView = null
         dotView?.let { runCatching { wm.removeViewImmediate(it) } }
