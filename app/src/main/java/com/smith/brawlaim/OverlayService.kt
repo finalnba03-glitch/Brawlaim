@@ -286,6 +286,10 @@ class OverlayService : Service() {
             textOn = "PREVIEW ON"; textOff = "PREVIEW OFF"; isChecked = Config.previewOn
             setOnCheckedChangeListener { _, v -> setPreview(v) }
         })
+        content.addView(ToggleButton(this).apply {
+            textOn = "BGR ON"; textOff = "RGB"; isChecked = Config.swapRB
+            setOnCheckedChangeListener { _, v -> Config.swapRB = v }
+        })
         addLabel("ATK = курок: тащи куда удобно, НЕ поверх кнопки атаки. Тап по ATK — выстрел в цель.")
 
         fun slider(label: String, init: Float, min: Float, max: Float, set: (Float) -> Unit) {

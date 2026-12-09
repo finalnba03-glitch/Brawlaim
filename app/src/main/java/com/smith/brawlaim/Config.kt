@@ -45,7 +45,9 @@ object Config {
     @Volatile var previewBmp: android.graphics.Bitmap? = null
 
     // Neural detector confidence threshold.
-    @Volatile var detConf = 0.5f
+    @Volatile var detConf = 0.35f
+    // Feed blue/red swapped (test RGB vs BGR).
+    @Volatile var swapRB = false
     // Detector diagnostics shown in the panel.
     @Volatile var detInfo = "..."
 }

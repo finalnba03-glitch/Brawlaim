@@ -83,19 +83,24 @@ class EntityDetector(context: Context) {
         val plane = inH * inW
         val input = FloatArray(3 * plane) { 114f / 255f }
         var idx = 0
+        val swap = Config.swapRB
         for (y in 0 until newH) {
             val rowBase = (padY + y) * inW + padX
             for (x in 0 until newW) {
                 val c = px[idx++]
-                input[rowBase + x] = ((c shr 16) and 0xFF) / 255f
-                input[plane + rowBase + x] = ((c shr 8) and 0xFF) / 255f
-                input[2 * plane + rowBase + x] = (c and 0xFF) / 255f
+                val r = ((c shr 16) and 0xFF) / 255f
+                val g = ((c shr 8) and 0xFF) / 255f
+                val b = (c and 0xFF) / 255f
+                input[rowBase + x] = if (swap) b else r
+                input[plane + rowBase + x] = g
+                input[2 * plane + rowBase + x] = if (swap) r else b
             }
         }
 
         val shape = longArrayOf(1, 3, inH.toLong(), inW.toLong())
         val cands = ArrayList<Cand>()
         var maxConf = 0f
+        val maxCls = FloatArray(nClasses)
 
         OnnxTensor.createTensor(env, FloatBuffer.wrap(input), shape).use { tensor ->
             session.run(mapOf(name to tensor)).use { result ->
@@ -130,6 +135,7 @@ class EntityDetector(context: Context) {
                         var best = -1f; var bc = 0
                         for (k in 0 until nClasses) {
                             val sc = v(4 + k, a)
+                            if (sc > maxCls[k]) maxCls[k] = sc
                             if (sc > best) { best = sc; bc = k }
                         }
                         conf = best; classId = bc; kpBase = 4 + nClasses
@@ -191,7 +197,7 @@ class EntityDetector(context: Context) {
             if (d < bestD) { bestD = d; chosen = k }
         }
 
-        Config.detInfo = "kept=${kept.size} max=${"%.2f".format(maxConf)} pick=${chosen?.conf?.let { "%.2f".format(it) } ?: "-"}"
+        Config.detInfo = "k=${kept.size} p=${"%.2f".format(maxCls[0])} t=${"%.2f".format(maxCls[1])} e=${"%.2f".format(maxCls[2])} pick=${chosen?.conf?.let { "%.2f".format(it) } ?: "-"}"
 
         val ch = chosen ?: run { hasPrev = false; hc = 0; return null }
         val bx = ch.gx
