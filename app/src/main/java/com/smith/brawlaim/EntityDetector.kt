@@ -189,12 +189,19 @@ class EntityDetector(context: Context) {
         }
 
         var chosen: Cand? = null
-        var bestD = Float.MAX_VALUE
         for (k in kept) {
             if (k.conf < Config.detConf) continue
             if (k.gx < 0 || k.gy < 0 || k.gx > sw || k.gy > sh) continue
-            val d = hypot((k.gx - Config.attackBtnX).toDouble(), (k.gy - Config.attackBtnY).toDouble()).toFloat()
-            if (d < bestD) { bestD = d; chosen = k }
+            if (chosen == null || k.conf > chosen!!.conf) chosen = k
+        }
+
+        if (canvas != null) {
+            val lp = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 4f; isAntiAlias = true; color = Color.CYAN }
+            val cp = Paint().apply { style = Paint.Style.FILL; isAntiAlias = true; color = Color.CYAN }
+            chosen?.let {
+                canvas.drawLine(Config.attackBtnX * ps, Config.attackBtnY * ps, it.gx * ps, it.gy * ps, lp)
+                canvas.drawCircle(it.gx * ps, it.gy * ps, 8f, cp)
+            }
         }
 
         Config.detInfo = "k=${kept.size} p=${"%.2f".format(maxCls[0])} t=${"%.2f".format(maxCls[1])} e=${"%.2f".format(maxCls[2])} pick=${chosen?.conf?.let { "%.2f".format(it) } ?: "-"}"

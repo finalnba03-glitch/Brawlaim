@@ -47,7 +47,7 @@ object Config {
     // Neural detector confidence threshold.
     @Volatile var detConf = 0.35f
     // Feed blue/red swapped (test RGB vs BGR).
-    @Volatile var swapRB = false
+    @Volatile var swapRB = true
     // Detector diagnostics shown in the panel.
     @Volatile var detInfo = "..."
 }
