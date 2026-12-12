@@ -3,8 +3,7 @@ package com.kai.stdtrig
 import android.content.SharedPreferences
 import android.os.SystemClock
 import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.min
+
 
 class TriggerEngine(private val prefs: SharedPreferences) {
     var enabled = prefs.getBoolean("enabled", false)
@@ -18,7 +17,7 @@ class TriggerEngine(private val prefs: SharedPreferences) {
     data class Target(val l: Float, val t: Float, val r: Float, val b: Float)
     data class Strike(val fire: Boolean, val aimDx: Float, val aimDy: Float)
 
-    val gains = floatArrayOf(0.5f, 0.75f, 1f, 1.5f, 2f)
+    val gains = floatArrayOf(0.5f, 0.75f, 1f, 1.5f, 2f, 3f, 4f, 6f)
 
     private var condSince = 0L
     private var condFrames = 0
@@ -66,12 +65,19 @@ class TriggerEngine(private val prefs: SharedPreferences) {
 
         var adx = 0f
         var ady = 0f
-        if (mode == 2 && bestD <= w * 0.10f && now >= nextAim) {
+        if (mode == 2 && bestD <= w * 0.16f && now >= nextAim) {
             val g = gains[gainIdx % gains.size]
-            val k = min(1f, (w * 0.35f) / max(bestD, 1f)) * g
-            adx = (bx - ax) * k
-            ady = (by - ay) * k
-            nextAim = now + 350
+            var ddx = (bx - ax) * g
+            var ddy = (by - ay) * g
+            val dl = hypot(ddx, ddy)
+            if (dl > w * 0.85f) {
+                val f = w * 0.85f / dl
+                ddx *= f
+                ddy *= f
+            }
+            adx = ddx
+            ady = ddy
+            nextAim = now + 120
         }
         if (!inZone) { condFrames = 0; condSince = 0; return Strike(false, adx, ady) }
         condFrames++

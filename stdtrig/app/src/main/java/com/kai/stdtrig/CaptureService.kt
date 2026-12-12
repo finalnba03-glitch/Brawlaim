@@ -215,7 +215,7 @@ class CaptureService : Service() {
             val st = e.tick(tg, sw, sh)
             if (st.fire) TriggerA11y.instance?.tap(e.fireX, e.fireY)
             if (st.aimDx != 0f || st.aimDy != 0f) {
-                TriggerA11y.instance?.swipe(e.aimX, e.aimY, e.aimX + st.aimDx, e.aimY + st.aimDy, 60)
+                TriggerA11y.instance?.swipe(e.aimX, e.aimY, e.aimX + st.aimDx, e.aimY + st.aimDy, 25)
             }
             frameCount++
             val now = SystemClock.uptimeMillis()
