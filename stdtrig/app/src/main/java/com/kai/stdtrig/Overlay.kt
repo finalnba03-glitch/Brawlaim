@@ -18,6 +18,10 @@ class DrawOverlay(c: Context) : View(c) {
     var fps = 0
     var aimX = -1f
     var aimY = -1f
+    var roiL = -1f
+    var roiT = -1f
+    var roiR = -1f
+    var roiB = -1f
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -47,6 +51,10 @@ class DrawOverlay(c: Context) : View(c) {
         if (mode == 0) {
             p.color = 0x6633FF66
             canvas.drawRect(cx - w * 0.028f, cy - h * 0.01f, cx + w * 0.028f, cy + h * 0.10f, p)
+        }
+        if (roiL >= 0f) {
+            val dp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f; color = 0x55BBBBBB.toInt(); pathEffect = android.graphics.DashPathEffect(floatArrayOf(14f, 10f), 0f) }
+            canvas.drawRect(roiL, roiT, roiR, roiB, dp)
         }
         p.color = 0xFFFF3333.toInt()
         for (b in targets) {

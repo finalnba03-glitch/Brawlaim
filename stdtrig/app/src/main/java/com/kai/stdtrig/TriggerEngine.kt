@@ -77,8 +77,8 @@ class TriggerEngine(private val prefs: SharedPreferences) {
         condFrames++
         if (condSince == 0L) condSince = now
         var fire = false
-        if (condFrames >= 2 && now - condSince >= 120 + rnd.nextInt(120) && now >= nextFire) {
-            nextFire = now + 240
+        if (condFrames >= 2 && now - condSince >= 80 + rnd.nextInt(80) && now >= nextFire) {
+            nextFire = now + 200
             if (rnd.nextInt(100) >= 5) fire = true
         }
         return Strike(fire, adx, ady)

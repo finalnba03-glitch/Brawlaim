@@ -85,9 +85,9 @@ class CaptureService : Service() {
         }, Handler(mainLooper))
         addOverlays()
         bg = HandlerThread("cap").also { it.start() }
-        reader = ImageReader.newInstance(PersonDetector.DetectorCW, PersonDetector.DetectorCH, PixelFormat.RGBA_8888, 2)
+        reader = ImageReader.newInstance(PersonDetector.CapW, PersonDetector.CapH, PixelFormat.RGBA_8888, 2)
         vd = projection?.createVirtualDisplay(
-            "cap", PersonDetector.DetectorCW, PersonDetector.DetectorCH, resources.displayMetrics.densityDpi,
+            "cap", PersonDetector.CapW, PersonDetector.CapH, resources.displayMetrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, null
         )
         reader?.setOnImageAvailableListener({ process() }, Handler(bg!!.looper))
@@ -185,12 +185,32 @@ class CaptureService : Service() {
             val pl = img.planes[0]
             val pd = person ?: return
             val e = engine ?: return
-            val bmp = pd.bitmapOf(pl)
-            val raw = pd.detect(bmp)
+            val full = pd.bitmapOf(pl, PersonDetector.CapH)
+            val fw = full.width
+            val fh = full.height
+            val aimSx = if (e.aimX >= 0f) e.aimX else sw / 2f
+            val aimSy = if (e.aimY >= 0f) e.aimY else sh / 2f
+            val roiW = (fw * 0.42f).toInt()
+            val roiH = (fh * 0.62f).toInt()
+            val ccx = (aimSx / sw * fw).toInt().coerceIn(roiW / 2, fw - roiW / 2)
+            val ccy = (aimSy / sh * fh).toInt().coerceIn(roiH / 2, fh - roiH / 2)
+            val x0 = ccx - roiW / 2
+            val y0 = ccy - roiH / 2
+            val roi = pd.crop(full, x0, y0, roiW, roiH)
+            val raw = pd.detect(roi)
+            val kx = sw / fw.toFloat()
+            val ky = sh / fh.toFloat()
             val tg = ArrayList<TriggerEngine.Target>(raw.size)
             for (r in raw) {
-                if (pd.isTeammate(pl.buffer, pl.rowStride, r)) continue
-                tg.add(TriggerEngine.Target(r.left * sw, r.top * sh, r.right * sw, r.bottom * sh))
+                if (pd.isTeammate(pl.buffer, pl.rowStride, r, x0, y0, roiW, roiH)) continue
+                tg.add(
+                    TriggerEngine.Target(
+                        (x0 + r.left * roiW) * kx,
+                        (y0 + r.top * roiH) * ky,
+                        (x0 + r.right * roiW) * kx,
+                        (y0 + r.bottom * roiH) * ky
+                    )
+                )
             }
             val st = e.tick(tg, sw, sh)
             if (st.fire) TriggerA11y.instance?.tap(e.fireX, e.fireY)
@@ -200,6 +220,10 @@ class CaptureService : Service() {
             frameCount++
             val now = SystemClock.uptimeMillis()
             if (now - fpsT >= 1000) { fps = frameCount; frameCount = 0; fpsT = now }
+            val rl = x0 * kx
+            val rt = y0 * ky
+            val rr = (x0 + roiW) * kx
+            val rb = (y0 + roiH) * ky
             draw?.let { d ->
                 d.post {
                     d.targets = tg
@@ -207,6 +231,7 @@ class CaptureService : Service() {
                     d.armed = e.enabled
                     d.a11y = TriggerA11y.instance != null
                     d.fps = fps
+                    d.roiL = rl; d.roiT = rt; d.roiR = rr; d.roiB = rb
                     d.aimX = if (e.aimX >= 0f) e.aimX else sw / 2f
                     d.aimY = if (e.aimY >= 0f) e.aimY else sh / 2f
                     d.invalidate()

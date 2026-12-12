@@ -2,39 +2,61 @@ package com.kai.stdtrig
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.RectF
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
 import java.nio.ByteBuffer
 
 class PersonDetector(ctx: Context) {
-    private val det: ObjectDetector = ObjectDetector.createFromOptions(
-        ctx,
-        ObjectDetector.ObjectDetectorOptions.builder()
+    private val det: ObjectDetector = create(ctx)
+    private var scratch: Bitmap? = null
+    private var roiBmp: Bitmap? = null
+    private var roiCanvas: Canvas? = null
+
+    private fun create(ctx: Context): ObjectDetector {
+        fun opts(delegate: Delegate) = ObjectDetector.ObjectDetectorOptions.builder()
             .setBaseOptions(
                 BaseOptions.builder()
                     .setModelAssetPath("efficientdet_lite0.tflite")
+                    .setDelegate(delegate)
                     .build()
             )
             .setRunningMode(RunningMode.IMAGE)
-            .setMaxResults(8)
-            .setScoreThreshold(0.35f)
+            .setMaxResults(6)
+            .setScoreThreshold(0.22f)
             .build()
-    )
+        return try {
+            ObjectDetector.createFromOptions(ctx, opts(Delegate.GPU))
+        } catch (t: Throwable) {
+            ObjectDetector.createFromOptions(ctx, opts(Delegate.CPU))
+        }
+    }
 
-    private var scratch: Bitmap? = null
-
-    fun bitmapOf(pl: android.media.Image.Plane): Bitmap {
+    fun bitmapOf(pl: android.media.Image.Plane, capH: Int): Bitmap {
         val w = pl.rowStride / 4
         var b = scratch
-        if (b == null || b.width != w || b.height != DetectorCH) {
-            b = Bitmap.createBitmap(w, DetectorCH, Bitmap.Config.ARGB_8888)
+        if (b == null || b.width != w || b.height != capH) {
+            b = Bitmap.createBitmap(w, capH, Bitmap.Config.ARGB_8888)
             scratch = b
         }
         pl.buffer.rewind()
         b.copyPixelsFromBuffer(pl.buffer)
+        return b
+    }
+
+    fun crop(src: Bitmap, x: Int, y: Int, w: Int, h: Int): Bitmap {
+        var b = roiBmp
+        if (b == null || b.width != w || b.height != h) {
+            b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            roiBmp = b
+            roiCanvas = Canvas(b)
+        }
+        roiCanvas!!.drawBitmap(src, Rect(x, y, x + w, y + h), Rect(0, 0, w, h), null)
         return b
     }
 
@@ -50,12 +72,12 @@ class PersonDetector(ctx: Context) {
         return out
     }
 
-    fun isTeammate(buf: ByteBuffer, rowStride: Int, box: RectF): Boolean {
-        val x0 = (box.left * DetectorCW).toInt().coerceIn(0, DetectorCW - 1)
-        val x1 = (box.right * DetectorCW).toInt().coerceIn(0, DetectorCW)
-        val yTop = (box.top * DetectorCH).toInt()
-        val y0 = (yTop - (box.height() * DetectorCH * 0.09f).toInt() - 4).coerceAtLeast(0)
-        val y1 = yTop.coerceIn(0, DetectorCH)
+    fun isTeammate(buf: ByteBuffer, rowStride: Int, box: RectF, x0i: Int, y0i: Int, roiW: Int, roiH: Int): Boolean {
+        val x0 = (x0i + box.left * roiW).toInt().coerceAtLeast(0)
+        val x1 = (x0i + box.right * roiW).toInt().coerceAtLeast(0)
+        val yTop = (y0i + box.top * roiH).toInt()
+        val y0 = (yTop - (box.height() * roiH * 0.10f).toInt() - 4).coerceAtLeast(0)
+        val y1 = yTop.coerceAtLeast(0)
         var blue = 0
         var y = y0
         while (y < y1) {
@@ -82,7 +104,7 @@ class PersonDetector(ctx: Context) {
     }
 
     companion object {
-        const val DetectorCW = 480
-        const val DetectorCH = 270
+        const val CapW = 1280
+        const val CapH = 576
     }
 }
