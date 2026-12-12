@@ -237,7 +237,6 @@ class CaptureService : Service() {
         for (m in markers) try { wm?.removeView(m) } catch (_: Throwable) {}
         markers.clear()
         draw = null; panel = null
-        try { person?.close() } catch (_: Throwable) {}
         person = null
         try { vd?.release() } catch (_: Throwable) {}
         vd = null

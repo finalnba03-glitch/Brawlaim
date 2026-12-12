@@ -16,7 +16,6 @@ class PersonDetector(ctx: Context) {
             .setBaseOptions(
                 BaseOptions.builder()
                     .setModelAssetPath("efficientdet_lite0.tflite")
-                    .setNumThreads(4)
                     .build()
             )
             .setRunningMode(RunningMode.IMAGE)
@@ -45,7 +44,7 @@ class PersonDetector(ctx: Context) {
         val out = ArrayList<RectF>()
         for (d in res.detections()) {
             val c = d.categories().maxByOrNull { it.score() } ?: continue
-            if (c.categoryName().orElse("") != "person") continue
+            if (c.categoryName() != "person") continue
             out.add(RectF(d.boundingBox()))
         }
         return out
