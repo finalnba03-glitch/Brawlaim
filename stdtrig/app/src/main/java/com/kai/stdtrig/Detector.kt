@@ -27,8 +27,8 @@ class Detector {
                 if (isRed(buf.get(o), buf.get(o + 1), buf.get(o + 2))) {
                     val c = (y / CELL) * gw + x / CELL
                     cnt[c]++
-                    sx[c] += x
-                    sy[c] += y
+                    sx[c] = sx[c] + x.toFloat()
+                    sy[c] = sy[c] + y.toFloat()
                     if (x < mx[c]) mx[c] = x
                     if (x > mxx[c]) mxx[c] = x
                     if (y < my[c]) my[c] = y
