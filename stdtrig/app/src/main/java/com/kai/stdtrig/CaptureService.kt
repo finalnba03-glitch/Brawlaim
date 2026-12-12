@@ -34,14 +34,11 @@ class CaptureService : Service() {
     private var bg: HandlerThread? = null
     private var prefs: SharedPreferences? = null
     private var engine: TriggerEngine? = null
-    private val detector = Detector()
+    private var person: PersonDetector? = null
     private var wm: WindowManager? = null
     private var draw: DrawOverlay? = null
     private var panel: Panel? = null
-    private var marker: TextView? = null
-    private var markerLp: WindowManager.LayoutParams? = null
-    private var mdx = 0f
-    private var mdy = 0f
+    private val markers = ArrayList<TextView>()
     private var frameCount = 0
     private var fpsT = 0L
     private var fps = 0
@@ -75,6 +72,12 @@ class CaptureService : Service() {
         prefs = getSharedPreferences("stdtrig", Context.MODE_PRIVATE)
         engine = TriggerEngine(prefs!!)
         screenSize()
+        try {
+            person = PersonDetector(this)
+        } catch (t: Throwable) {
+            Toast.makeText(this, "детектор не загрузился: " + t.message, Toast.LENGTH_LONG).show()
+            stopSelf(); return
+        }
         val mpm = getSystemService(MediaProjectionManager::class.java)
         projection = mpm.getMediaProjection(code, data)
         projection?.registerCallback(object : MediaProjection.Callback() {
@@ -82,9 +85,9 @@ class CaptureService : Service() {
         }, Handler(mainLooper))
         addOverlays()
         bg = HandlerThread("cap").also { it.start() }
-        reader = ImageReader.newInstance(Detector.CW, Detector.CH, PixelFormat.RGBA_8888, 2)
+        reader = ImageReader.newInstance(PersonDetector.DetectorCW, PersonDetector.DetectorCH, PixelFormat.RGBA_8888, 2)
         vd = projection?.createVirtualDisplay(
-            "cap", Detector.CW, Detector.CH, resources.displayMetrics.densityDpi,
+            "cap", PersonDetector.DetectorCW, PersonDetector.DetectorCH, resources.displayMetrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, null
         )
         reader?.setOnImageAvailableListener({ process() }, Handler(bg!!.looper))
@@ -108,6 +111,7 @@ class CaptureService : Service() {
     }
 
     private fun addOverlays() {
+        val e = engine!!
         val d = DrawOverlay(this)
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
@@ -121,9 +125,10 @@ class CaptureService : Service() {
 
         val p = Panel(this)
         p.state = { (engine?.enabled ?: false) to (engine?.mode ?: 0) }
+        p.gainText = { engine?.gainLabel() ?: "x1" }
         p.onToggle = { engine?.let { it.enabled = !it.enabled; it.save() }; p.refresh() }
         p.onMode = { engine?.let { it.mode = (it.mode + 1) % 3; it.save() }; p.refresh() }
-        p.onOffset = { delta -> engine?.adjustOff(sh, delta); p.refresh() }
+        p.onGain = { engine?.let { it.gainIdx = (it.gainIdx + 1) % it.gains.size; it.save() }; p.refresh() }
         val plp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -134,63 +139,76 @@ class CaptureService : Service() {
         panel = p
         p.refresh()
 
+        markers.clear()
+        markers.add(addMarker(0xFFFF4444.toInt(), e.fireX, e.fireY, sw * 0.87f, sh * 0.90f) { x, y ->
+            e.fireX = x; e.fireY = y; e.save()
+        })
+        markers.add(addMarker(0xFF44FF66.toInt(), e.aimX, e.aimY, sw / 2f, sh / 2f) { x, y ->
+            e.aimX = x; e.aimY = y; e.save()
+        })
+    }
+
+    private fun addMarker(color: Int, sx0: Float, sy0: Float, defX: Float, defY: Float, drop: (Float, Float) -> Unit): TextView {
         val m = TextView(this)
-        val size = (72 * resources.displayMetrics.density).toInt()
-        m.text = "◉"
-        m.textSize = 30f
+        val size = (64 * resources.displayMetrics.density).toInt()
+        m.text = "●"
+        m.textSize = 26f
         m.gravity = Gravity.CENTER
-        m.setTextColor(0xFFFF4444.toInt())
-        m.setBackgroundColor(0x33000000)
-        val mlp = WindowManager.LayoutParams(
+        m.setTextColor(color)
+        m.setBackgroundColor(0x22000000)
+        val lp = WindowManager.LayoutParams(
             size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.START }
-        val e = engine!!
-        mlp.x = if (e.fireX >= 0f) (e.fireX - size / 2f).toInt() else (sw * 0.87f - size / 2f).toInt()
-        mlp.y = if (e.fireY >= 0f) (e.fireY - size / 2f).toInt() else (sh * 0.87f - size / 2f).toInt()
+        lp.x = ((if (sx0 >= 0f) sx0 else defX) - size / 2f).toInt()
+        lp.y = ((if (sy0 >= 0f) sy0 else defY) - size / 2f).toInt()
+        var offX = 0f
+        var offY = 0f
         m.setOnTouchListener { _, ev ->
-            val l = markerLp ?: return@setOnTouchListener false
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { mdx = ev.rawX - l.x; mdy = ev.rawY - l.y; true }
+                MotionEvent.ACTION_DOWN -> { offX = ev.rawX - lp.x; offY = ev.rawY - lp.y; true }
                 MotionEvent.ACTION_MOVE -> {
-                    l.x = (ev.rawX - mdx).toInt(); l.y = (ev.rawY - mdy).toInt()
-                    wm?.updateViewLayout(m, l); true
+                    lp.x = (ev.rawX - offX).toInt(); lp.y = (ev.rawY - offY).toInt()
+                    wm?.updateViewLayout(m, lp); true
                 }
-                MotionEvent.ACTION_UP -> {
-                    e.fireX = l.x + size / 2f
-                    e.fireY = l.y + size / 2f
-                    e.save(); true
-                }
+                MotionEvent.ACTION_UP -> { drop(lp.x + size / 2f, lp.y + size / 2f); true }
                 else -> false
             }
         }
-        wm?.addView(m, mlp)
-        marker = m
-        markerLp = mlp
+        wm?.addView(m, lp)
+        return m
     }
 
     private fun process() {
         val img = reader?.acquireLatestImage() ?: return
         try {
             val pl = img.planes[0]
-            val blobs = detector.detect(pl.buffer, pl.rowStride)
+            val pd = person ?: return
             val e = engine ?: return
-            val st = e.tick(blobs, sw, sh)
+            val bmp = pd.bitmapOf(pl)
+            val raw = pd.detect(bmp)
+            val tg = ArrayList<TriggerEngine.Target>(raw.size)
+            for (r in raw) {
+                if (pd.isTeammate(pl.buffer, pl.rowStride, r)) continue
+                tg.add(TriggerEngine.Target(r.left * sw, r.top * sh, r.right * sw, r.bottom * sh))
+            }
+            val st = e.tick(tg, sw, sh)
             if (st.fire) TriggerA11y.instance?.tap(e.fireX, e.fireY)
             if (st.aimDx != 0f || st.aimDy != 0f) {
-                TriggerA11y.instance?.swipe(sw / 2f, sh / 2f, sw / 2f + st.aimDx, sh / 2f + st.aimDy, 60)
+                TriggerA11y.instance?.swipe(e.aimX, e.aimY, e.aimX + st.aimDx, e.aimY + st.aimDy, 60)
             }
             frameCount++
             val now = SystemClock.uptimeMillis()
             if (now - fpsT >= 1000) { fps = frameCount; frameCount = 0; fpsT = now }
             draw?.let { d ->
                 d.post {
-                    d.blobs = blobs
+                    d.targets = tg
                     d.mode = e.mode
                     d.armed = e.enabled
                     d.a11y = TriggerA11y.instance != null
                     d.fps = fps
-                    d.headOff = e.currentOff(sh)
+                    d.aimX = if (e.aimX >= 0f) e.aimX else sw / 2f
+                    d.aimY = if (e.aimY >= 0f) e.aimY else sh / 2f
                     d.invalidate()
                 }
             }
@@ -216,8 +234,11 @@ class CaptureService : Service() {
     private fun cleanup() {
         try { draw?.let { wm?.removeView(it) } } catch (_: Throwable) {}
         try { panel?.let { wm?.removeView(it) } } catch (_: Throwable) {}
-        try { marker?.let { wm?.removeView(it) } } catch (_: Throwable) {}
-        draw = null; panel = null; marker = null
+        for (m in markers) try { wm?.removeView(m) } catch (_: Throwable) {}
+        markers.clear()
+        draw = null; panel = null
+        try { person?.close() } catch (_: Throwable) {}
+        person = null
         try { vd?.release() } catch (_: Throwable) {}
         vd = null
         try { reader?.close() } catch (_: Throwable) {}

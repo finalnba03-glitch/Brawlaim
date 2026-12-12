@@ -11,16 +11,22 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 class DrawOverlay(c: Context) : View(c) {
-    var blobs: List<Detector.Blob> = emptyList()
+    var targets: List<TriggerEngine.Target> = emptyList()
     var mode = 1
     var armed = false
     var a11y = false
     var fps = 0
-    var headOff = 0f
+    var aimX = -1f
+    var aimY = -1f
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3f
+    }
+    private val dim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        color = 0x88FFFFFF.toInt()
     }
     private val t = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
@@ -31,27 +37,26 @@ class DrawOverlay(c: Context) : View(c) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w < 2f || h < 2f) return
-        val cx = w / 2f
-        val cy = h / 2f
+        val cx = if (aimX >= 0f) aimX else w / 2f
+        val cy = if (aimY >= 0f) aimY else h / 2f
         p.color = if (armed) 0xFF33FF66.toInt() else 0xFF888888.toInt()
-        when (mode) {
-            0 -> canvas.drawRect(cx - w * 0.028f, cy - 40f, cx + w * 0.028f, cy + h * 0.10f, p)
-            1 -> canvas.drawCircle(cx, cy, w * 0.013f, p)
-            2 -> { canvas.drawCircle(cx, cy, w * 0.10f, p); canvas.drawCircle(cx, cy, w * 0.013f, p) }
+        canvas.drawCircle(cx, cy, w * 0.013f, p)
+        canvas.drawLine(cx - 26f, cy, cx - 8f, cy, p)
+        canvas.drawLine(cx + 8f, cy, cx + 26f, cy, p)
+        if (mode == 2) canvas.drawCircle(cx, cy, w * 0.10f, dim)
+        if (mode == 0) {
+            p.color = 0x6633FF66
+            canvas.drawRect(cx - w * 0.028f, cy - h * 0.01f, cx + w * 0.028f, cy + h * 0.10f, p)
         }
-        val sx = w / Detector.CW
-        val sy = h / Detector.CH
         p.color = 0xFFFF3333.toInt()
-        for (b in blobs) {
-            val bx = b.cx * sx
-            val by = b.cy * sy
-            canvas.drawRect(bx - b.bw * sx / 2f, by - b.bh * sy / 2f, bx + b.bw * sx / 2f, by + b.bh * sy / 2f, p)
-            canvas.drawCircle(bx, by + headOff, 6f, p)
+        for (b in targets) {
+            canvas.drawRect(b.l, b.t, b.r, b.b, p)
+            canvas.drawCircle((b.l + b.r) / 2f, b.t + (b.b - b.t) * 0.18f, 7f, p)
         }
         t.color = 0xFFFFFFFF.toInt()
         val nm = when (mode) { 0 -> "BODY"; 1 -> "HEAD"; else -> "AIM+TR" }
         canvas.drawText(
-            "${if (armed) "ON" else "off"}  $nm  fps:$fps  tags:${blobs.size}  a11y:${if (a11y) "ok" else "OFF"}",
+            "${if (armed) "ON" else "off"}  $nm  fps:$fps  targets:${targets.size}  a11y:${if (a11y) "ok" else "OFF"}",
             28f, 44f, t
         )
     }
@@ -60,11 +65,13 @@ class DrawOverlay(c: Context) : View(c) {
 class Panel(c: Context) : LinearLayout(c) {
     var onToggle: (() -> Unit)? = null
     var onMode: (() -> Unit)? = null
-    var onOffset: ((Float) -> Unit)? = null
+    var onGain: (() -> Unit)? = null
     var state: () -> Pair<Boolean, Int> = { false to 1 }
+    var gainText: () -> String = { "x1" }
 
     private lateinit var tOn: TextView
     private lateinit var tMode: TextView
+    private lateinit var tGain: TextView
     private var wm: WindowManager? = null
     private var lp: WindowManager.LayoutParams? = null
     private var dx0 = 0f
@@ -94,13 +101,11 @@ class Panel(c: Context) : LinearLayout(c) {
         }
         tOn = item("START") { onToggle?.invoke(); refresh() }
         tMode = item("M: HEAD") { onMode?.invoke(); refresh() }
-        val offM = item("OFF -") { onOffset?.invoke(-8f); refresh() }
-        val offP = item("OFF +") { onOffset?.invoke(8f); refresh() }
+        tGain = item("G: x1") { onGain?.invoke(); refresh() }
         addView(head)
         addView(tOn)
         addView(tMode)
-        addView(offM)
-        addView(offP)
+        addView(tGain)
         refresh()
     }
 
@@ -111,6 +116,7 @@ class Panel(c: Context) : LinearLayout(c) {
         val names = arrayOf("BODY", "HEAD", "AIM+TR")
         tOn.text = if (en) "STOP" else "START"
         tMode.text = "M: " + names[mo % 3]
+        tGain.text = "G: " + gainText()
     }
 
     private fun item(s: String, click: () -> Unit): TextView = TextView(context).apply {

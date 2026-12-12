@@ -18,6 +18,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.2.1'
+      - name: fetch detector model
+        run: |
+          mkdir -p stdtrig/app/src/main/assets
+          curl -fsSL -o stdtrig/app/src/main/assets/efficientdet_lite0.tflite https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite
       - run: gradle assembleDebug --no-daemon --stacktrace
         working-directory: stdtrig
       - uses: actions/upload-artifact@v4
