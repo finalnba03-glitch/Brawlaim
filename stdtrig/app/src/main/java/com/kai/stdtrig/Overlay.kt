@@ -13,7 +13,7 @@ import android.widget.TextView
 class DrawOverlay(c: Context) : View(c) {
     var blobs: List<Detector.Blob> = emptyList()
     var mode = 1
-    var enabled = false
+    var armed = false
     var a11y = false
     var fps = 0
     var headOff = 0f
@@ -33,7 +33,7 @@ class DrawOverlay(c: Context) : View(c) {
         if (w < 2f || h < 2f) return
         val cx = w / 2f
         val cy = h / 2f
-        p.color = if (enabled) 0xFF33FF66.toInt() else 0xFF888888.toInt()
+        p.color = if (armed) 0xFF33FF66.toInt() else 0xFF888888.toInt()
         when (mode) {
             0 -> canvas.drawRect(cx - w * 0.028f, cy - 40f, cx + w * 0.028f, cy + h * 0.10f, p)
             1 -> canvas.drawCircle(cx, cy, w * 0.013f, p)
@@ -51,7 +51,7 @@ class DrawOverlay(c: Context) : View(c) {
         t.color = 0xFFFFFFFF.toInt()
         val nm = when (mode) { 0 -> "BODY"; 1 -> "HEAD"; else -> "AIM+TR" }
         canvas.drawText(
-            "${if (enabled) "ON" else "off"}  $nm  fps:$fps  tags:${blobs.size}  a11y:${if (a11y) "ok" else "OFF"}",
+            "${if (armed) "ON" else "off"}  $nm  fps:$fps  tags:${blobs.size}  a11y:${if (a11y) "ok" else "OFF"}",
             28f, 44f, t
         )
     }

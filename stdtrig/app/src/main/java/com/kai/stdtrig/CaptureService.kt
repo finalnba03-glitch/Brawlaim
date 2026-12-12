@@ -187,7 +187,7 @@ class CaptureService : Service() {
                 d.post {
                     d.blobs = blobs
                     d.mode = e.mode
-                    d.enabled = e.enabled
+                    d.armed = e.enabled
                     d.a11y = TriggerA11y.instance != null
                     d.fps = fps
                     d.headOff = e.currentOff(sh)
