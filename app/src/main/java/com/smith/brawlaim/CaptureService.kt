@@ -31,6 +31,8 @@ class CaptureService : Service() {
     private var lastFire = 0L
     private var lastDrive = 0L
     private var lastTile = 0L
+    private var lastMvx = 0f
+    private var lastMvy = 0f
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundNotif()
@@ -102,12 +104,17 @@ class CaptureService : Service() {
                     val small = Bitmap.createScaledBitmap(frame, tw, th, true)
                     val terr = tileDetector.scan(small)
                     small.recycle()
-                    val gw = 1f
+                    // terrain boxes are in the small bitmap's pixels -> rescale to full-res
+                    val sxT = frame.width.toFloat() / tw
+                    val syT = frame.height.toFloat() / th
+                    fun up(list: List<EBox>) = list.map {
+                        EBox(it.x1 * sxT, it.y1 * syT, it.x2 * sxT, it.y2 * syT, it.conf, it.cls)
+                    }
                     Config.world = entWorld.copy(
-                        walls = terr.walls,
-                        bushes = terr.bushes,
-                        water = terr.water,
-                        gas = terr.gas
+                        walls = up(terr.walls),
+                        bushes = up(terr.bushes),
+                        water = up(terr.water),
+                        gas = up(terr.gas)
                     )
                 } else {
                     Config.world = entWorld.copy(
@@ -135,12 +142,13 @@ class CaptureService : Service() {
                 if (Config.enabled && Config.mode != Config.MODE_OFF) {
                     val act = Play.tick(frame, now)
                     Config.aimInfo = act.archetype
-                    if (now - lastDrive >= Config.moveIntervalMs || act.fire) {
+                    val dirChanged = kotlin.math.abs(act.mvx - lastMvx) > 0.15f || kotlin.math.abs(act.mvy - lastMvy) > 0.15f
+                    if (act.fire || dirChanged || now - lastDrive >= 300L) {
                         lastDrive = now
+                        lastMvx = act.mvx; lastMvy = act.mvy
                         val svc = AimAccessibilityService.instance
                         if (svc != null) {
-                            if (act.useHyper) svc.tap(Config.superBtnX, Config.superBtnY)
-                            if (act.useSuper) svc.tap(Config.superBtnX, Config.superBtnY)
+                            if (act.useHyper || act.useSuper) svc.tap(Config.superBtnX, Config.superBtnY)
                             if (act.useGadget) svc.tap(Config.gadgetBtnX, Config.gadgetBtnY)
                             svc.drive(act.mvx, act.mvy, act.fire, act.aimDx, act.aimDy)
                         }

@@ -132,9 +132,12 @@ object Play {
                         val dy = ey - py
                         val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
                         val flight = dist / Config.bulletSpeed.coerceAtLeast(1f) + Config.latencyMs / 1000f
-                        val vx = Config.enemyVx; val vy = Config.enemyVy
-                        val tx = ex + vx * flight
-                        val ty = ey + vy * flight
+                        var vx = Config.enemyVx; var vy = Config.enemyVy
+                        val vmag = hypot(vx.toDouble(), vy.toDouble()).toFloat()
+                        if (vmag > 900f) { vx = vx / vmag * 900f; vy = vy / vmag * 900f }
+                        val lead = flight.coerceIn(0f, 0.6f)
+                        val tx = ex + vx * lead
+                        val ty = ey + vy * lead
                         aimDx = tx - px
                         aimDy = ty - py
                     }
