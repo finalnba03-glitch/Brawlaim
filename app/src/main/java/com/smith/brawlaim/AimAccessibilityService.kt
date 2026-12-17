@@ -25,6 +25,17 @@ class AimAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    // Single tap (super/gadget/hypercharge buttons).
+    fun tap(x: Float, y: Float) {
+        if (x <= 0f || y <= 0f) return
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(x + 1f, y + 1f)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 35L)
+        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
     // One combined gesture: movement joystick hold + optional aimed attack stroke.
     // Two strokes in one gesture run on separate pointers so firing never swallows the move.
     fun drive(moveDirX: Float, moveDirY: Float, fire: Boolean, aimX: Float, aimY: Float) {

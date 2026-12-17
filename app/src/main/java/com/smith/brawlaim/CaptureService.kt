@@ -27,8 +27,10 @@ class CaptureService : Service() {
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
     private val detector by lazy { EntityDetector(applicationContext) }
+    private val tileDetector by lazy { TileDetector(applicationContext) }
     private var lastFire = 0L
     private var lastDrive = 0L
+    private var lastTile = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundNotif()
@@ -87,32 +89,63 @@ class CaptureService : Service() {
                     Config.previewBmp = bmp
                 }
                 val now = System.currentTimeMillis()
-                val t = detector.detect(frame, now, canvas, ps)
-                frame.recycle()
-                if (t != null) {
-                    Config.lastTx = t.x
-                    Config.lastTy = t.y
+                Brawlers.ensure(applicationContext)
+
+                // entities every frame
+                val entWorld = detector.scan(frame, now, canvas, ps)
+
+                // terrain every ~250 ms on a downscaled copy
+                if (now - lastTile >= 250L) {
+                    lastTile = now
+                    val tw = 640
+                    val th = (640f * frame.height / frame.width).toInt().coerceAtLeast(1)
+                    val small = Bitmap.createScaledBitmap(frame, tw, th, true)
+                    val terr = tileDetector.scan(small)
+                    small.recycle()
+                    val gw = 1f
+                    Config.world = entWorld.copy(
+                        walls = terr.walls,
+                        bushes = terr.bushes,
+                        water = terr.water,
+                        gas = terr.gas
+                    )
+                } else {
+                    Config.world = entWorld.copy(
+                        walls = Config.world.walls,
+                        bushes = Config.world.bushes,
+                        water = Config.world.water,
+                        gas = Config.world.gas
+                    )
+                }
+
+                // aim target for HUD/legacy pad
+                val nearest = Config.world.enemies.minByOrNull {
+                    kotlin.math.hypot((it.cx - Config.world.player?.cx ?: frame.width / 2f).toDouble(),
+                        (it.cy - Config.world.player?.cy ?: frame.height / 2f).toDouble())
+                }
+                if (nearest != null) {
+                    Config.lastTx = nearest.cx
+                    Config.lastTy = nearest.cy
                     Config.lastFound = true
                 } else {
                     Config.lastFound = false
                 }
 
-                // Pyla-style autofarm/dodge/aim: one gesture per tick (move stroke + optional fire stroke).
                 if (Config.enabled && Config.mode != Config.MODE_OFF) {
-                    val mv = Brain.movement()
-                    val mvx = mv?.get(0) ?: 0f
-                    val mvy = mv?.get(1) ?: 0f
-                    val wantFire = Config.modeAim() && Config.autoFire && t != null && Config.lastFound
-                    if (now - lastDrive >= Config.moveIntervalMs || wantFire) {
+                    val act = Play.tick(frame, now)
+                    Config.aimInfo = act.archetype
+                    if (now - lastDrive >= Config.moveIntervalMs || act.fire) {
                         lastDrive = now
-                        val fireNow = wantFire && now - lastFire >= Config.fireIntervalMs
-                        if (fireNow) lastFire = now
-                        AimAccessibilityService.instance?.drive(
-                            mvx, mvy, fireNow,
-                            Config.lastTx - Config.attackBtnX, Config.lastTy - Config.attackBtnY
-                        )
+                        val svc = AimAccessibilityService.instance
+                        if (svc != null) {
+                            if (act.useHyper) svc.tap(Config.superBtnX, Config.superBtnY)
+                            if (act.useSuper) svc.tap(Config.superBtnX, Config.superBtnY)
+                            if (act.useGadget) svc.tap(Config.gadgetBtnX, Config.gadgetBtnY)
+                            svc.drive(act.mvx, act.mvy, act.fire, act.aimDx, act.aimDy)
+                        }
                     }
                 }
+                frame.recycle()
             } catch (_: Exception) {
             } finally {
                 img.close()

@@ -14,13 +14,16 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// Enemy detection via PylaAI's open model (CC BY-NC 4.0): mainInGameModel.onnx.
-// Classes: 0 player, 1 teammate, 2 enemy, ... ; pose with a "ground" keypoint.
+// Entity detection via PylaAI's open model (CC BY-NC 4.0): mainInGameModel.onnx.
+// Classes: 0 player, 1 teammate, 2 enemy, 3 teammate_spawnable, 4 enemy_spawnable, 5 ignored_spawnable.
 class EntityDetector(context: Context) {
 
     data class Target(val x: Float, val y: Float, val vx: Float, val vy: Float)
 
-    private class Cand(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val conf: Float, val gx: Float, val gy: Float, val cls: Int)
+    private class Cand(
+        val x1: Float, val y1: Float, val x2: Float, val y2: Float,
+        val conf: Float, val gx: Float, val gy: Float, val cls: Int
+    )
 
     private val env = OrtEnvironment.getEnvironment()
     private var session: OrtSession? = null
@@ -34,12 +37,14 @@ class EntityDetector(context: Context) {
     private var prevX = 0f
     private var prevY = 0f
     private var prevTime = 0L
-    private var nx0 = 0f
-    private var ny0 = 0f
     private val histX = FloatArray(3)
     private val histY = FloatArray(3)
     private var hc = 0
     private var hi = 0
+    private var nx0 = 0f
+    private var ny0 = 0f
+
+    @Volatile var lastWorld: World = World.EMPTY
 
     init {
         try {
@@ -55,21 +60,42 @@ class EntityDetector(context: Context) {
         }
     }
 
+    // Backwards-compatible: returns the predicted aim point toward the nearest enemy.
     fun detect(frame: Bitmap, now: Long, canvas: Canvas?, previewScale: Float): Target? {
-        val s = session ?: return null
-        val name = inputName ?: return null
-        try {
-            return run(s, name, frame, now, canvas, previewScale)
+        val world = scan(frame, now, canvas, previewScale)
+        val e = world.enemies.minByOrNull { hypot((it.cx - nx0).toDouble(), (it.cy - ny0).toDouble()) }
+        if (e != null && e.cx == prevX && e.cy == prevY) {
+            // velocity was computed in scan()
+        }
+        if (e == null) return null
+        val bx = e.cx
+        val by = e.cy
+        val vx = smoothedVx
+        val vy = smoothedVy
+        val dist = hypot((bx - Config.attackBtnX).toDouble(), (by - Config.attackBtnY).toDouble()).toFloat()
+        val flight = dist / Config.bulletSpeed.coerceAtLeast(1f) + Config.latencyMs / 1000f
+        return Target(bx + vx * flight, by + vy * flight, vx, vy)
+    }
+
+    private var smoothedVx = 0f
+    private var smoothedVy = 0f
+
+    // Full scan: fills Config.world entities (terrain is merged by TileDetector in CaptureService).
+    fun scan(frame: Bitmap, now: Long, canvas: Canvas?, ps: Float): World {
+        val s = session ?: return World.EMPTY
+        val name = inputName ?: return World.EMPTY
+        return try {
+            run(s, name, frame, now, canvas, ps)
         } catch (e: Throwable) {
             Config.detInfo = "RUN ERR: ${e.javaClass.simpleName} ${e.message}"
-            return null
+            World.EMPTY
         }
     }
 
-    private fun run(session: OrtSession, name: String, frame: Bitmap, now: Long, canvas: Canvas?, ps: Float): Target? {
+    private fun run(session: OrtSession, name: String, frame: Bitmap, now: Long, canvas: Canvas?, ps: Float): World {
         val sw = frame.width
         val sh = frame.height
-        if (sw < 8 || sh < 8) return null
+        if (sw < 8 || sh < 8) return World.EMPTY
 
         val scale = min(inH.toFloat() / sh, inW.toFloat() / sw)
         val newW = (sw * scale).roundToInt().coerceAtLeast(1)
@@ -101,7 +127,6 @@ class EntityDetector(context: Context) {
 
         val shape = longArrayOf(1, 3, inH.toLong(), inW.toLong())
         val cands = ArrayList<Cand>()
-        var maxConf = 0f
         val maxCls = FloatArray(nClasses)
 
         OnnxTensor.createTensor(env, FloatBuffer.wrap(input), shape).use { tensor ->
@@ -120,19 +145,17 @@ class EntityDetector(context: Context) {
                 } else if (dims.size == 3) {
                     channels = dims[2].toInt(); anchors = dims[1].toInt(); chFirst = false
                 } else {
-                    Config.detInfo = "bad out dims=${dims.joinToString(",")}"
-                    return null
+                    return World.EMPTY
                 }
 
                 val end2end = channels == 9
                 fun v(c: Int, a: Int): Float = if (chFirst) arr[c * anchors + a] else arr[a * channels + c]
 
                 for (a in 0 until anchors) {
-                    var classId: Int
-                    var conf: Float
-                    val kpBase: Int
+                    val classId: Int
+                    val conf: Float
                     if (end2end) {
-                        conf = v(4, a); classId = v(5, a).toInt(); kpBase = 6
+                        conf = v(4, a); classId = v(5, a).toInt()
                     } else {
                         var best = -1f; var bc = 0
                         for (k in 0 until nClasses) {
@@ -140,10 +163,9 @@ class EntityDetector(context: Context) {
                             if (sc > maxCls[k]) maxCls[k] = sc
                             if (sc > best) { best = sc; bc = k }
                         }
-                        conf = best; classId = bc; kpBase = 4 + nClasses
+                        conf = best; classId = bc
                     }
-                    if (conf > maxConf) maxConf = conf
-                    if (conf < 0.30f) continue
+                    if (conf < 0.25f) continue
                     if (classId < 0 || classId >= nClasses) continue
 
                     val cx = v(0, a); val cy = v(1, a); val bw = v(2, a); val bh = v(3, a)
@@ -152,15 +174,14 @@ class EntityDetector(context: Context) {
                     val x2 = (cx + bw / 2 - padX) / scale
                     val y2 = (cy + bh / 2 - padY) / scale
 
-                    // Use the box (visibly on the enemy); the pose ground-keypoint decodes unreliably here.
                     val gx = (x1 + x2) / 2f
-                    val gy = y2
+                    val gy = (y1 + y2) / 2f
                     cands.add(Cand(x1, y1, x2, y2, conf, gx, gy, classId))
                 }
             }
         }
 
-        // greedy NMS per enemy
+        // greedy NMS per class
         cands.sortByDescending { it.conf }
         val kept = ArrayList<Cand>()
         for (c in cands) {
@@ -176,94 +197,75 @@ class EntityDetector(context: Context) {
             val boxPaint = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 3f; isAntiAlias = true }
             val dotPaint = Paint().apply { style = Paint.Style.FILL; isAntiAlias = true }
             for (k in kept) {
-                boxPaint.color = if (k.conf >= Config.detConf) Color.GREEN else Color.YELLOW
+                boxPaint.color = when (k.cls) {
+                    0 -> Color.CYAN
+                    1 -> Color.GREEN
+                    2 -> if (k.conf >= Config.detConf) Color.RED else Color.YELLOW
+                    3 -> Color.GREEN
+                    4 -> Color.MAGENTA
+                    else -> Color.GRAY
+                }
                 canvas.drawRect(k.x1 * ps, k.y1 * ps, k.x2 * ps, k.y2 * ps, boxPaint)
                 dotPaint.color = Color.MAGENTA
                 canvas.drawCircle(k.gx * ps, k.gy * ps, 5f, dotPaint)
             }
         }
 
-        // Aim at the enemy CLOSEST to the player, ignoring the HUD strips
-        // (top scoreboard and bottom control/button bar) where red UI gets misdetected.
-        var chosen: Cand? = null
-        val cx0 = sw / 2f
-        val cy0 = sh / 2f
         val topM = sh * 0.08f
         val botM = sh * 0.80f
-        var bestD = Float.MAX_VALUE
-        for (k in kept) {
-            if (k.cls != enemyClass) continue
-            if (k.conf < Config.detConf) continue
-            if (k.gx < 0 || k.gy < 0 || k.gx > sw || k.gy > sh) continue
-            if (k.gy < topM || k.gy > botM) continue
-            val d = hypot((k.gx - cx0).toDouble(), (k.gy - cy0).toDouble()).toFloat()
-            if (d < bestD) { bestD = d; chosen = k }
-        }
+        val thr = Config.detConf
 
-        if (canvas != null) {
-            val lp = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 4f; isAntiAlias = true; color = Color.CYAN }
-            val cp = Paint().apply { style = Paint.Style.FILL; isAntiAlias = true; color = Color.CYAN }
-            chosen?.let {
-                canvas.drawLine(Config.attackBtnX * ps, Config.attackBtnY * ps, it.gx * ps, it.gy * ps, lp)
-                canvas.drawCircle(it.gx * ps, it.gy * ps, 8f, cp)
+        fun boxes(cls: Int, minConf: Float): List<EBox> =
+            kept.filter { it.cls == cls && it.conf >= minConf && it.gx > 0 && it.gy > 0 && it.gx < sw && it.gy < sh && it.gy > topM && it.gy < botM }
+                .map { EBox(it.x1, it.y1, it.x2, it.y2, it.conf, it.cls) }
+
+        val playerBox = boxes(0, thr * 0.8f).maxByOrNull { it.conf }
+        val teammates = boxes(1, thr)
+        val enemies = boxes(2, thr)
+        val enemySpawnables = boxes(4, thr)
+
+        if (playerBox != null) { nx0 = playerBox.cx; ny0 = playerBox.cy }
+
+        // velocity of nearest enemy (for prediction / dodge)
+        val nearestForVel = enemies.minByOrNull { hypot((it.cx - nx0).toDouble(), (it.cy - ny0).toDouble()) }
+        if (nearestForVel != null) {
+            val bx = nearestForVel.cx; val by = nearestForVel.cy
+            var rawVx = 0f; var rawVy = 0f
+            if (hasPrev) {
+                val dt = ((now - prevTime).coerceAtLeast(16)).toFloat() / 1000f
+                rawVx = (bx - prevX) / dt
+                rawVy = (by - prevY) / dt
             }
-        }
-
-        Config.detInfo = "k=${kept.size} p=${"%.2f".format(maxCls[0])} t=${"%.2f".format(maxCls[1])} e=${"%.2f".format(maxCls[2])} pick=${chosen?.conf?.let { "%.2f".format(it) } ?: "-"}"
-
-        // Pyla-style scan: player (cls 0), all enemies (cls 2)
-        val playerBox = kept.filter { it.cls == 0 && it.conf >= Config.detConf * 0.8f && it.gy > topM && it.gy < botM }
-            .maxByOrNull { it.conf }
-        val enemies = kept.filter { it.cls == enemyClass && it.conf >= Config.detConf && it.gx > 0 && it.gy > topM && it.gy < botM }
-        if (playerBox != null) { nx0 = playerBox.gx; ny0 = playerBox.gy }
-        val nearest = enemies.minByOrNull { hypot((it.gx - (playerBox?.gx ?: nx0)).toDouble(), (it.gy - (playerBox?.gy ?: ny0)).toDouble()) }
-        Config.scan = if (nearest != null) {
-            ScanData(
-                playerFound = playerBox != null,
-                px = playerBox?.gx ?: nx0,
-                py = playerBox?.gy ?: ny0,
-                enemyFound = true,
-                ex = nearest.gx,
-                ey = nearest.gy,
-                evx = 0f,
-                evy = 0f,
-                enemyCount = enemies.size
-            )
+            prevX = bx; prevY = by; prevTime = now; hasPrev = true
+            histX[hi] = rawVx; histY[hi] = rawVy
+            hi = (hi + 1) % 3
+            if (hc < 3) hc++
+            var sx = 0f; var sy = 0f
+            for (i in 0 until hc) { sx += histX[i]; sy += histY[i] }
+            smoothedVx = sx / hc; smoothedVy = sy / hc
         } else {
-            ScanData(
-                playerFound = playerBox != null,
-                px = playerBox?.gx ?: nx0,
-                py = playerBox?.gy ?: ny0,
-                enemyFound = false, ex = 0f, ey = 0f, evx = 0f, evy = 0f, enemyCount = 0
-            )
+            hasPrev = false; hc = 0
+            smoothedVx = 0f; smoothedVy = 0f
         }
+        Config.enemyVx = smoothedVx
+        Config.enemyVy = smoothedVy
 
-        val ch = chosen ?: run { hasPrev = false; hc = 0; return null }
-        val bx = ch.gx
-        val by = ch.gy
+        Config.detInfo = "k=${kept.size} p=${"%.2f".format(maxCls[0])} t=${"%.2f".format(maxCls[1])} e=${"%.2f".format(maxCls[2])} en=${enemies.size}"
 
-        var rawVx = 0f; var rawVy = 0f
-        if (hasPrev) {
-            val dt = ((now - prevTime).coerceAtLeast(16)).toFloat() / 1000f
-            rawVx = (bx - prevX) / dt
-            rawVy = (by - prevY) / dt
-        }
-        prevX = bx; prevY = by; prevTime = now; hasPrev = true
-
-        histX[hi] = rawVx; histY[hi] = rawVy
-        hi = (hi + 1) % 3
-        if (hc < 3) hc++
-        var sx = 0f; var sy = 0f
-        for (i in 0 until hc) { sx += histX[i]; sy += histY[i] }
-        val vx = sx / hc; val vy = sy / hc
-
-        if (Config.scan.enemyFound) {
-            Config.scan = Config.scan.copy(evx = vx, evy = vy)
-        }
-
-        val dist = hypot((bx - Config.attackBtnX).toDouble(), (by - Config.attackBtnY).toDouble()).toFloat()
-        val flight = dist / Config.bulletSpeed.coerceAtLeast(1f) + Config.latencyMs / 1000f
-        return Target(bx + vx * flight, by + vy * flight, vx, vy)
+        val prev = Config.world
+        val world = World(
+            w = sw, h = sh,
+            player = playerBox,
+            teammates = teammates,
+            enemies = enemies,
+            enemySpawnables = enemySpawnables,
+            walls = prev.walls,
+            bushes = prev.bushes,
+            water = prev.water,
+            gas = prev.gas
+        )
+        lastWorld = world
+        return world
     }
 
     private fun iou(a: Cand, b: Cand): Float {

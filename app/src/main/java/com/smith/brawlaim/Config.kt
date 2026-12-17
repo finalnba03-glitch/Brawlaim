@@ -1,6 +1,6 @@
 package com.smith.brawlaim
 
-// Live config written by the overlay, read by the capture -> aim pipeline.
+// Live config written by the overlay, read by the capture -> play pipeline.
 object Config {
     @Volatile var enabled = false
 
@@ -8,6 +8,12 @@ object Config {
     @Volatile var attackBtnX = 0f
     @Volatile var attackBtnY = 0f
     @Volatile var dragRadius = 320f          // how far the finger drags to set full aim
+
+    // Super / gadget button centres (0 = disabled).
+    @Volatile var superBtnX = 0f
+    @Volatile var superBtnY = 0f
+    @Volatile var gadgetBtnX = 0f
+    @Volatile var gadgetBtnY = 0f
 
     // --- prediction model ---
     // Projectile speed in screen px/sec (flight time = distance / speed).  // CALIBRATE per brawler
@@ -32,7 +38,7 @@ object Config {
     @Volatile var minBarPx = 4
     @Volatile var maxBarPx = 400
 
-    // Last detected target (SCREEN pixels), set by CaptureService, read by the fire pad.
+    // Last detected target (SCREEN pixels), set by capture, read by the fire pad.
     @Volatile var lastTx = 0f
     @Volatile var lastTy = 0f
     @Volatile var lastFound = false
@@ -51,7 +57,7 @@ object Config {
     // Detector diagnostics shown in the panel.
     @Volatile var detInfo = "..."
 
-    // ---- Pyla-style modes (autofarm movement is the base, aim/dodge are bits) ----
+    // ---- Pyla-style modes (movement engine is the base, aim/dodge are bits) ----
     const val MODE_OFF = 0
     const val MODE_AIM = 1
     const val MODE_DODGE = 2
@@ -72,22 +78,48 @@ object Config {
     @Volatile var moveIntervalMs = 110L
     @Volatile var autoFire = true
 
-    // Latest detector scan: player + nearest enemy (full-res px).
-    @Volatile var scan: ScanData = ScanData.EMPTY
+    // Current brawler name (key into brawlers_info.json).  // CALIBRATE
+    @Volatile var brawler = "shelly"
+
+    // Latest world scan (entities + terrain), full-res px.
+    @Volatile var world: World = World.EMPTY
+    // Latest ability readiness (from pixel counters).
+    @Volatile var superReady = false
+    @Volatile var gadgetReady = false
+    @Volatile var hyperReady = false
+    // Latest tracked enemy velocity (px/sec, full-res), set by the detector.
+    @Volatile var enemyVx = 0f
+    @Volatile var enemyVy = 0f
+    @Volatile var aimInfo = ""
 }
 
-data class ScanData(
-    val playerFound: Boolean,
-    val px: Float,
-    val py: Float,
-    val enemyFound: Boolean,
-    val ex: Float,
-    val ey: Float,
-    val evx: Float,
-    val evy: Float,
-    val enemyCount: Int
+data class EBox(
+    val x1: Float,
+    val y1: Float,
+    val x2: Float,
+    val y2: Float,
+    val conf: Float = 1f,
+    val cls: Int = 0
+) {
+    val cx: Float get() = (x1 + x2) / 2f
+    val cy: Float get() = (y1 + y2) / 2f
+    val w: Float get() = (x2 - x1).coerceAtLeast(1f)
+    val h: Float get() = (y2 - y1).coerceAtLeast(1f)
+}
+
+data class World(
+    val w: Int = 0,
+    val h: Int = 0,
+    val player: EBox? = null,
+    val teammates: List<EBox> = emptyList(),
+    val enemies: List<EBox> = emptyList(),
+    val enemySpawnables: List<EBox> = emptyList(),
+    val walls: List<EBox> = emptyList(),
+    val bushes: List<EBox> = emptyList(),
+    val water: List<EBox> = emptyList(),
+    val gas: List<EBox> = emptyList()
 ) {
     companion object {
-        val EMPTY = ScanData(false, 0f, 0f, false, 0f, 0f, 0f, 0f, 0)
+        val EMPTY = World()
     }
 }

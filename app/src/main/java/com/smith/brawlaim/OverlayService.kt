@@ -298,6 +298,14 @@ class OverlayService : Service() {
             text = "ЗАДАТЬ ДЖОЙСТИК ДВИЖЕНИЯ (тап)"
             setOnClickListener { startCalibrateMove() }
         })
+        content.addView(Button(this).apply {
+            text = "ЗАДАТЬ КНОПКУ СУПЕРА (тап)"
+            setOnClickListener { startCalibratePoint("super") }
+        })
+        content.addView(Button(this).apply {
+            text = "ЗАДАТЬ КНОПКУ ГАДЖЕТА (тап)"
+            setOnClickListener { startCalibratePoint("gadget") }
+        })
         content.addView(ToggleButton(this).apply {
             textOn = "DOT ON"; textOff = "DOT OFF"; isChecked = Config.debugDot
             setOnCheckedChangeListener { _, v -> setDebugDot(v) }
@@ -339,6 +347,20 @@ class OverlayService : Service() {
         slider("keep max dist", Config.keepMaxDist, 200f, 1000f) { Config.keepMaxDist = it }
         slider("dodge dist", Config.dodgeDist, 150f, 900f) { Config.dodgeDist = it }
         slider("fire every ms", Config.fireIntervalMs.toFloat(), 80f, 600f) { Config.fireIntervalMs = it.toLong() }
+
+        // brawler selector (ranges / archetype from brawlers_info.json)
+        addLabel("Бравлер: " + Config.brawler)
+        content.addView(Button(this).apply {
+            text = "СМЕНИТЬ БРАВЛЕРА"
+            setOnClickListener {
+                val names = Brawlers.names
+                if (names.isNotEmpty()) {
+                    val idx = names.indexOf(Config.brawler).let { if (it < 0) 0 else (it + 1) % names.size }
+                    Config.brawler = names[idx]
+                    Config.detInfo = "brawler=" + Config.brawler
+                }
+            }
+        })
 
         val scroll = ScrollView(this).apply { addView(content) }
         outer.addView(scroll, LinearLayout.LayoutParams(
@@ -577,6 +599,47 @@ class OverlayService : Service() {
             true
         }
 
+        wm.addView(hint, hintLp)
+        wm.addView(catcher, cLp)
+    }
+
+    // Generic one-tap calibration for super/gadget buttons.
+    private fun startCalibratePoint(which: String) {
+        if (panelView != null) { runCatching { wm.removeViewImmediate(panelView!!) }; panelView = null }
+        if (padView != null) { runCatching { wm.removeViewImmediate(padView!!) }; padView = null }
+        val hint = TextView(this).apply {
+            text = "\u0422\u0430\u043f\u043d\u0438 \u043f\u043e \u043a\u043d\u043e\u043f\u043a\u0435 " + which
+            setTextColor(Color.WHITE); setBackgroundColor(0xAA000000.toInt())
+            setPadding(40, 24, 40, 24); textSize = 16f
+        }
+        val hintLp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = (120 * dp).toInt() }
+        val catcher = View(this)
+        catcher.setBackgroundColor(0x22000000)
+        val cLp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        catcher.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_UP) {
+                if (which == "super") { Config.superBtnX = e.rawX; Config.superBtnY = e.rawY }
+                else { Config.gadgetBtnX = e.rawX; Config.gadgetBtnY = e.rawY }
+                runCatching { wm.removeViewImmediate(catcher) }
+                runCatching { wm.removeViewImmediate(hint) }
+                panelView = buildPanel()
+                runCatching { wm.addView(panelView, panelLp) }
+                updateFirePad()
+            }
+            true
+        }
         wm.addView(hint, hintLp)
         wm.addView(catcher, cLp)
     }
