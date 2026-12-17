@@ -39,7 +39,7 @@ class OverlayService : Service() {
     private val ui = Handler(Looper.getMainLooper())
     private val statusTick = object : Runnable {
         override fun run() {
-            statusView?.text = Config.detInfo + "  f=" + Config.lastFound + "  mode=" + Config.mode
+            statusView?.text = Config.detInfo + "  f=" + Config.lastFound + "  mode=" + Config.mode + "  " + Config.aimInfo
             ui.postDelayed(this, 300)
         }
     }

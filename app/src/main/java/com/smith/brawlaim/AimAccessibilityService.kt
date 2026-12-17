@@ -54,8 +54,7 @@ class AimAccessibilityService : AccessibilityService() {
                     moveTo(sx, sy)
                     lineTo(ex, ey)
                 }
-                // hold the stick at the edge (not a 110ms swipe) so movement is continuous
-                strokes.add(GestureDescription.StrokeDescription(path, 0L, 450L))
+                strokes.add(GestureDescription.StrokeDescription(path, 0L, 130L))
             }
         }
         if (fire && Config.attackBtnX > 0f && Config.attackBtnY > 0f) {
@@ -72,7 +71,7 @@ class AimAccessibilityService : AccessibilityService() {
                     lineTo((sx + ex) / 2f, (sy + ey) / 2f)
                     lineTo(ex, ey)
                 }
-                strokes.add(GestureDescription.StrokeDescription(path, 0L, 55L))
+                strokes.add(GestureDescription.StrokeDescription(path, 0L, 140L))
             }
         }
         if (strokes.isEmpty()) return

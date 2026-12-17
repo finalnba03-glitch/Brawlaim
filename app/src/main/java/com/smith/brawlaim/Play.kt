@@ -140,6 +140,7 @@ object Play {
                         val ty = ey + vy * lead
                         aimDx = tx - px
                         aimDy = ty - py
+                        Config.aimInfo = "tgt=${tx.toInt()},${ty.toInt()} p=${px.toInt()},${py.toInt()} d=${edist.toInt()}"
                     }
                 }
             }

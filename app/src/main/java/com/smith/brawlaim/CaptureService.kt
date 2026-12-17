@@ -33,6 +33,7 @@ class CaptureService : Service() {
     private var lastTile = 0L
     private var lastMvx = 0f
     private var lastMvy = 0f
+    private var lastFiredAt = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundNotif()
@@ -142,10 +143,12 @@ class CaptureService : Service() {
                 if (Config.enabled && Config.mode != Config.MODE_OFF) {
                     val act = Play.tick(frame, now)
                     Config.aimInfo = act.archetype
-                    val dirChanged = kotlin.math.abs(act.mvx - lastMvx) > 0.15f || kotlin.math.abs(act.mvy - lastMvy) > 0.15f
-                    if (act.fire || dirChanged || now - lastDrive >= 300L) {
+                    // ~55 ms cadence keeps the stick "pressed" continuously; firing needs a 150 ms window
+                    val due = if (lastFiredAt > 0L && now - lastFiredAt < 150L) false
+                              else (act.fire || now - lastDrive >= 55L)
+                    if (due) {
                         lastDrive = now
-                        lastMvx = act.mvx; lastMvy = act.mvy
+                        if (act.fire) lastFiredAt = now
                         val svc = AimAccessibilityService.instance
                         if (svc != null) {
                             if (act.useHyper || act.useSuper) svc.tap(Config.superBtnX, Config.superBtnY)
