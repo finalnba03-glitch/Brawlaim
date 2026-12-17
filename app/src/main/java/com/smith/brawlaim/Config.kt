@@ -50,4 +50,44 @@ object Config {
     @Volatile var swapRB = true
     // Detector diagnostics shown in the panel.
     @Volatile var detInfo = "..."
+
+    // ---- Pyla-style modes (autofarm movement is the base, aim/dodge are bits) ----
+    const val MODE_OFF = 0
+    const val MODE_AIM = 1
+    const val MODE_DODGE = 2
+    const val MODE_BOTH = 3
+    @Volatile var mode = MODE_BOTH
+    fun modeAim() = (mode and MODE_AIM) != 0
+    fun modeDodge() = (mode and MODE_DODGE) != 0
+
+    // Movement joystick centre in SCREEN pixels. 0 = not calibrated yet.  // CALIBRATE
+    @Volatile var moveJoyX = 0f
+    @Volatile var moveJoyY = 0f
+    @Volatile var moveRadius = 170f
+
+    // Autofarm / dodge tuning (screen px, full-res).
+    @Volatile var keepMinDist = 260f
+    @Volatile var keepMaxDist = 620f
+    @Volatile var dodgeDist = 520f
+    @Volatile var moveIntervalMs = 110L
+    @Volatile var autoFire = true
+
+    // Latest detector scan: player + nearest enemy (full-res px).
+    @Volatile var scan: ScanData = ScanData.EMPTY
+}
+
+data class ScanData(
+    val playerFound: Boolean,
+    val px: Float,
+    val py: Float,
+    val enemyFound: Boolean,
+    val ex: Float,
+    val ey: Float,
+    val evx: Float,
+    val evy: Float,
+    val enemyCount: Int
+) {
+    companion object {
+        val EMPTY = ScanData(false, 0f, 0f, false, 0f, 0f, 0f, 0f, 0)
+    }
 }

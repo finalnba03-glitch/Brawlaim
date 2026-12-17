@@ -28,6 +28,7 @@ class CaptureService : Service() {
     private var handler: Handler? = null
     private val detector by lazy { EntityDetector(applicationContext) }
     private var lastFire = 0L
+    private var lastDrive = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundNotif()
@@ -85,15 +86,33 @@ class CaptureService : Service() {
                     ps = pw.toFloat() / frame.width
                     Config.previewBmp = bmp
                 }
-                val t = detector.detect(frame, System.currentTimeMillis(), canvas, ps)
+                val now = System.currentTimeMillis()
+                val t = detector.detect(frame, now, canvas, ps)
                 frame.recycle()
-                if (t == null) {
+                if (t != null) {
+                    Config.lastTx = t.x
+                    Config.lastTy = t.y
+                    Config.lastFound = true
+                } else {
                     Config.lastFound = false
-                    return@setOnImageAvailableListener
                 }
-                Config.lastTx = t.x
-                Config.lastTy = t.y
-                Config.lastFound = true
+
+                // Pyla-style autofarm/dodge/aim: one gesture per tick (move stroke + optional fire stroke).
+                if (Config.enabled && Config.mode != Config.MODE_OFF) {
+                    val mv = Brain.movement()
+                    val mvx = mv?.get(0) ?: 0f
+                    val mvy = mv?.get(1) ?: 0f
+                    val wantFire = Config.modeAim() && Config.autoFire && t != null && Config.lastFound
+                    if (now - lastDrive >= Config.moveIntervalMs || wantFire) {
+                        lastDrive = now
+                        val fireNow = wantFire && now - lastFire >= Config.fireIntervalMs
+                        if (fireNow) lastFire = now
+                        AimAccessibilityService.instance?.drive(
+                            mvx, mvy, fireNow,
+                            Config.lastTx - Config.attackBtnX, Config.lastTy - Config.attackBtnY
+                        )
+                    }
+                }
             } catch (_: Exception) {
             } finally {
                 img.close()

@@ -39,7 +39,7 @@ class OverlayService : Service() {
     private val ui = Handler(Looper.getMainLooper())
     private val statusTick = object : Runnable {
         override fun run() {
-            statusView?.text = Config.detInfo + "  f=" + Config.lastFound
+            statusView?.text = Config.detInfo + "  f=" + Config.lastFound + "  mode=" + Config.mode
             ui.postDelayed(this, 300)
         }
     }
@@ -274,9 +274,29 @@ class OverlayService : Service() {
             }
         }
         content.addView(toggle)
+
+        // --- Pyla modes: autofarm movement is always on, aim/dodge are bits ---
+        addLabel("Режим (автофарм всегда):")
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun addModeBtn(label: String, m: Int) {
+            modeRow.addView(Button(this).apply {
+                text = label
+                setOnClickListener { Config.mode = m }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        addModeBtn("ВЫКЛ", Config.MODE_OFF)
+        addModeBtn("АИМ", Config.MODE_AIM)
+        addModeBtn("ДОДЖ", Config.MODE_DODGE)
+        addModeBtn("АИМ+ДОДЖ", Config.MODE_BOTH)
+        content.addView(modeRow)
+
         content.addView(Button(this).apply {
             text = "ЗАДАТЬ КНОПКУ АТАКИ (тап)"
             setOnClickListener { startCalibrate() }
+        })
+        content.addView(Button(this).apply {
+            text = "ЗАДАТЬ ДЖОЙСТИК ДВИЖЕНИЯ (тап)"
+            setOnClickListener { startCalibrateMove() }
         })
         content.addView(ToggleButton(this).apply {
             textOn = "DOT ON"; textOff = "DOT OFF"; isChecked = Config.debugDot
@@ -314,6 +334,11 @@ class OverlayService : Service() {
         slider("red R", Config.redR.toFloat(), 90f, 240f) { Config.redR = it.toInt() }
         slider("red G max", Config.redGMax.toFloat(), 40f, 200f) { Config.redGMax = it.toInt() }
         slider("min bar px", Config.minBarPx.toFloat(), 8f, 120f) { Config.minBarPx = it.toInt() }
+        slider("move radius", Config.moveRadius, 60f, 400f) { Config.moveRadius = it }
+        slider("keep min dist", Config.keepMinDist, 100f, 600f) { Config.keepMinDist = it }
+        slider("keep max dist", Config.keepMaxDist, 200f, 1000f) { Config.keepMaxDist = it }
+        slider("dodge dist", Config.dodgeDist, 150f, 900f) { Config.dodgeDist = it }
+        slider("fire every ms", Config.fireIntervalMs.toFloat(), 80f, 600f) { Config.fireIntervalMs = it.toLong() }
 
         val scroll = ScrollView(this).apply { addView(content) }
         outer.addView(scroll, LinearLayout.LayoutParams(
@@ -487,6 +512,62 @@ class OverlayService : Service() {
             if (e.action == MotionEvent.ACTION_UP) {
                 Config.attackBtnX = e.rawX
                 Config.attackBtnY = e.rawY
+                runCatching { wm.removeViewImmediate(catcher) }
+                runCatching { wm.removeViewImmediate(hint) }
+                panelView = buildPanel()
+                runCatching { wm.addView(panelView, panelLp) }
+                updateFirePad()
+            }
+            true
+        }
+
+        wm.addView(hint, hintLp)
+        wm.addView(catcher, cLp)
+    }
+
+    // One-tap calibration of the move joystick centre.
+    private fun startCalibrateMove() {
+        if (panelView != null) {
+            runCatching { wm.removeViewImmediate(panelView!!) }
+            panelView = null
+        }
+        if (padView != null) {
+            runCatching { wm.removeViewImmediate(padView!!) }
+            padView = null
+        }
+
+        val hint = TextView(this).apply {
+            text = "\u0422\u0430\u043f\u043d\u0438 \u043f\u043e \u0434\u0436\u043e\u0439\u0441\u0442\u0438\u043a\u0443 \u0434\u0432\u0438\u0436\u0435\u043d\u0438\u044f (\u043b\u0435\u0432\u044b\u0439 \u043d\u0438\u0437)"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xAA000000.toInt())
+            setPadding(40, 24, 40, 24)
+            textSize = 16f
+        }
+        val hintLp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = (120 * dp).toInt()
+        }
+
+        val catcher = View(this)
+        catcher.setBackgroundColor(0x22000000)
+        val cLp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+
+        catcher.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_UP) {
+                Config.moveJoyX = e.rawX
+                Config.moveJoyY = e.rawY
                 runCatching { wm.removeViewImmediate(catcher) }
                 runCatching { wm.removeViewImmediate(hint) }
                 panelView = buildPanel()
