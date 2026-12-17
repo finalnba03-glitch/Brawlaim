@@ -91,6 +91,12 @@ object Config {
     @Volatile var enemyVx = 0f
     @Volatile var enemyVy = 0f
     @Volatile var aimInfo = ""
+
+    // Dynamike auto-jump dot (small floating button in-game).
+    @Volatile var jumpDotOn = false
+    @Volatile var jumpCount = 3
+    @Volatile var jumpDelayMs = 160L
+    @Volatile var jumpWithSuper = false
 }
 
 data class EBox(

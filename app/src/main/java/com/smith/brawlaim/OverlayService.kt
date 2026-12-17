@@ -36,6 +36,8 @@ class OverlayService : Service() {
     private lateinit var dotLp: WindowManager.LayoutParams
     private var previewView: ImageView? = null
     private var statusView: TextView? = null
+    private var jumpDotView: View? = null
+    private lateinit var jumpDotLp: WindowManager.LayoutParams
     private val ui = Handler(Looper.getMainLooper())
     private val statusTick = object : Runnable {
         override fun run() {
@@ -86,6 +88,7 @@ class OverlayService : Service() {
 
         buildBubble()
         updateFirePad()
+        if (Config.jumpDotOn) setJumpDot(true)
         ui.post(statusTick)
     }
 
@@ -307,6 +310,14 @@ class OverlayService : Service() {
             setOnClickListener { startCalibratePoint("gadget") }
         })
         content.addView(ToggleButton(this).apply {
+            textOn = "JUMP DOT ON"; textOff = "JUMP DOT OFF"; isChecked = Config.jumpDotOn
+            setOnCheckedChangeListener { _, v -> setJumpDot(v) }
+        })
+        content.addView(ToggleButton(this).apply {
+            textOn = "JUMP: GADGET+SUPER"; textOff = "JUMP: GADGET ONLY"; isChecked = Config.jumpWithSuper
+            setOnCheckedChangeListener { _, v -> Config.jumpWithSuper = v }
+        })
+        content.addView(ToggleButton(this).apply {
             textOn = "DOT ON"; textOff = "DOT OFF"; isChecked = Config.debugDot
             setOnCheckedChangeListener { _, v -> setDebugDot(v) }
         })
@@ -347,6 +358,8 @@ class OverlayService : Service() {
         slider("keep max dist", Config.keepMaxDist, 200f, 1000f) { Config.keepMaxDist = it }
         slider("dodge dist", Config.dodgeDist, 150f, 900f) { Config.dodgeDist = it }
         slider("fire every ms", Config.fireIntervalMs.toFloat(), 80f, 600f) { Config.fireIntervalMs = it.toLong() }
+        slider("jump count", Config.jumpCount.toFloat(), 1f, 10f) { Config.jumpCount = it.toInt().coerceAtLeast(1) }
+        slider("jump delay ms", Config.jumpDelayMs.toFloat(), 60f, 400f) { Config.jumpDelayMs = it.toLong() }
 
         // brawler selector (ranges / archetype from brawlers_info.json)
         addLabel("Бравлер: " + Config.brawler)
@@ -488,6 +501,76 @@ class OverlayService : Service() {
             previewView?.let { runCatching { wm.removeViewImmediate(it) } }
             previewView = null
             Config.previewBmp = null
+        }
+    }
+
+    // Small draggable dot: tap = Dynamike chain-jump (gadget taps, optional super between).
+    private fun setJumpDot(on: Boolean) {
+        Config.jumpDotOn = on
+        if (on) {
+            if (jumpDotView != null) return
+            val sz = (44 * dp).toInt()
+            val v = TextView(this).apply {
+                text = "J"
+                setTextColor(Color.WHITE)
+                textSize = 18f
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xCC1E88E5.toInt())
+                    setStroke((2 * dp).toInt(), Color.WHITE)
+                }
+            }
+            jumpDotLp = WindowManager.LayoutParams(
+                sz, sz,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = (resources.displayMetrics.widthPixels * 0.60f).toInt()
+                y = (resources.displayMetrics.heightPixels * 0.45f).toInt()
+            }
+            var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
+            var moved = false; var downT = 0L
+            v.setOnTouchListener { _, e ->
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = e.rawX; downY = e.rawY
+                        startX = jumpDotLp.x; startY = jumpDotLp.y
+                        moved = false; downT = SystemClock.uptimeMillis()
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = e.rawX - downX; val dy = e.rawY - downY
+                        if (abs(dx) > 12 * dp || abs(dy) > 12 * dp) moved = true
+                        jumpDotLp.x = startX + dx.toInt(); jumpDotLp.y = startY + dy.toInt()
+                        runCatching { wm.updateViewLayout(v, jumpDotLp) }
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!moved && SystemClock.uptimeMillis() - downT < 350) triggerJumpSequence()
+                    }
+                }
+                true
+            }
+            jumpDotView = v
+            runCatching { wm.addView(v, jumpDotLp) }
+        } else {
+            jumpDotView?.let { runCatching { wm.removeViewImmediate(it) } }
+            jumpDotView = null
+        }
+    }
+
+    private fun triggerJumpSequence() {
+        val svc = AimAccessibilityService.instance ?: return
+        val gx = Config.gadgetBtnX; val gy = Config.gadgetBtnY
+        if (gx <= 0f || gy <= 0f) return
+        val n = Config.jumpCount.coerceIn(1, 10)
+        val step = Config.jumpDelayMs.coerceIn(60L, 400L)
+        for (i in 0 until n) {
+            ui.postDelayed({ svc.tap(gx, gy) }, i * step)
+            if (Config.jumpWithSuper && Config.superBtnX > 0f && Config.superBtnY > 0f) {
+                ui.postDelayed({ svc.tap(Config.superBtnX, Config.superBtnY) }, i * step + step / 2)
+            }
         }
     }
 
@@ -656,8 +739,10 @@ class OverlayService : Service() {
         runCatching { wm.removeViewImmediate(bubbleView) }
         padView?.let { runCatching { wm.removeViewImmediate(it) } }
         panelView?.let { runCatching { wm.removeViewImmediate(it) } }
+        jumpDotView?.let { runCatching { wm.removeViewImmediate(it) } }
         padView = null
         panelView = null
+        jumpDotView = null
         super.onDestroy()
     }
 }
