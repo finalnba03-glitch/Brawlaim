@@ -461,8 +461,8 @@ object Play {
             val d = (maxv - minv).toDouble()
             h = when (maxv) {
                 r -> (((g - b) / d) * 60).toInt()
-                g -> (((b - r) / d) + 2) * 60
-                else -> (((r - g) / d) + 4) * 60
+                g -> ((((b - r) / d) + 2) * 60).toInt()
+                else -> ((((r - g) / d) + 4) * 60).toInt()
             }
             if (h < 0) h += 360
         }

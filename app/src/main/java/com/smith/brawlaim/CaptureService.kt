@@ -119,9 +119,10 @@ class CaptureService : Service() {
                 }
 
                 // aim target for HUD/legacy pad
+                val pcx = Config.world.player?.cx ?: (frame.width / 2f)
+                val pcy = Config.world.player?.cy ?: (frame.height / 2f)
                 val nearest = Config.world.enemies.minByOrNull {
-                    kotlin.math.hypot((it.cx - Config.world.player?.cx ?: frame.width / 2f).toDouble(),
-                        (it.cy - Config.world.player?.cy ?: frame.height / 2f).toDouble())
+                    kotlin.math.hypot((it.cx - pcx).toDouble(), (it.cy - pcy).toDouble())
                 }
                 if (nearest != null) {
                     Config.lastTx = nearest.cx
