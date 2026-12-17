@@ -114,13 +114,23 @@ class TileDetector(context: Context) {
 
         OnnxTensor.createTensor(env, FloatBuffer.wrap(input), shape).use { tensor ->
             session.run(mapOf(name to tensor)).use { result ->
-                val names = result.keys.toList()
-                val idKey = names.firstOrNull { it.contains("class", true) }
-                val cfKey = names.firstOrNull { it.contains("conf", true) }
-                val oId = (if (idKey != null) result.get(idKey) else result.get(0)) as OnnxTensor
-                val oCf = (if (cfKey != null) result.get(cfKey) else result.get(1)) as OnnxTensor
-                val byteBuf = oId.byteBuffer
-                val floatBuf = oCf.floatBuffer
+                var oId: OnnxTensor? = null
+                var oCf: OnnxTensor? = null
+                val all = ArrayList<Pair<String, OnnxTensor>>()
+                for (entry in result) {
+                    val t = entry.value as? OnnxTensor ?: continue
+                    all.add(entry.key to t)
+                }
+                for ((k, t) in all) {
+                    if (k.contains("class", true)) oId = t
+                    if (k.contains("conf", true)) oCf = t
+                }
+                if (oId == null && all.isNotEmpty()) oId = all[0].second
+                if (oCf == null && all.size > 1) oCf = all[1].second
+                val idT = oId ?: return Terrain()
+                val cfT = oCf ?: return Terrain()
+                val byteBuf = idT.byteBuffer
+                val floatBuf = cfT.floatBuffer
                 if (byteBuf != null && floatBuf != null) {
                     val a = IntArray(byteBuf.remaining())
                     for (i in a.indices) a[i] = byteBuf.get(i).toInt() and 0xFF
@@ -130,7 +140,7 @@ class TileDetector(context: Context) {
                     conf = f
                 }
                 if (ids == null) {
-                    val f0 = oId.floatBuffer
+                    val f0 = idT.floatBuffer
                     if (f0 != null) {
                         val a = IntArray(f0.remaining())
                         for (i in a.indices) a[i] = f0.get(i).toInt()
@@ -138,7 +148,7 @@ class TileDetector(context: Context) {
                     }
                 }
                 if (conf == null) {
-                    val f1 = oCf.floatBuffer
+                    val f1 = cfT.floatBuffer
                     if (f1 != null) {
                         val f = FloatArray(f1.remaining())
                         f1.get(f)
